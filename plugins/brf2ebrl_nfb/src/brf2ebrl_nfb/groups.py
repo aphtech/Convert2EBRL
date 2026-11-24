@@ -12,7 +12,8 @@ blank line and braille page processing instructions are still in the text.
 Sets, in the order they are found (a block belongs to one set at most):
     div.fm-group       a group of title page or masthead lines, before the contents or first article
     div.transcript     speaker turns (p.dialogue) and their continuations
-    div.letter         a letter, from its date line to its closing or cc lines
+    div.letter         a letter, from its date line to its closing or cc lines (its inside address is
+                       already a div.address)
     blockquote         quoted material: 5-3, 5-5 and 7-5 blocks set off by blank lines or page
                        breaks, perhaps starting with a centered title; also a sample conversation
                        set off inside the text
@@ -32,6 +33,9 @@ _CLASS_RE = re.compile(r'\bclass="([^"]*)"')
 _SPECIAL_SYMBOLS = "\u2820\u2820\u2820\u280e\u280f\u2811\u2809\u280a\u2801\u2807"
 # A date on its own: a capitalised month, the day and the year, eg. ",AUGU/ #AG1 #BJBF".
 _DATE_RE = re.compile("^\u2820[\u2801-\u28ff]+\u2800\u283c[\u2801\u2803\u2809\u2819\u2811\u280b\u281b\u2813\u280a\u281a]+\u2802\u2800\u283c[\u2801\u2803\u2809\u2819\u2811\u280b\u281b\u2813\u280a\u281a]+$")
+# "Dear ...:" opening a letter, as a 5-5 salutation or the letter's first 3-1 paragraph.
+_DEAR = "⠠⠙⠑⠜⠀"
+_COLON = "⠒"
 # "CC:" (,,CC3) opening a letter's copy lines.
 _CC_RE = re.compile("(?:<li>)?\u2820\u2820\u2809\u2809\u2812")
 
@@ -77,6 +81,8 @@ def _kind(tag: str, start_tag: str) -> str:
         return "heading"
     if tag in ("ul", "ol"):
         return "list"
+    if tag == "div" and "address" in classes:
+        return "address"
     return tag
 
 
@@ -185,7 +191,7 @@ def _transcripts(blocks: list[_Block], sets: list[_Set]) -> None:
 def _letters(blocks: list[_Block], sets: list[_Set]) -> None:
     """From a date line, through the address and "Dear ...:", to the closing and any cc lines."""
     for i, block in enumerate(blocks):
-        if block.kind != "salutation" or block.group is not None:
+        if block.group is not None or not _is_salutation(block):
             continue
         # The date, then the address and perhaps a "Re:" line.
         first = next((k for k in range(i - 1, max(-1, i - 5), -1)
@@ -205,6 +211,14 @@ def _letters(blocks: list[_Block], sets: list[_Set]) -> None:
             last += 1
         if _free(blocks, first, last):
             _wrap(blocks, sets, first, last, "letter")
+
+
+def _is_salutation(block: _Block) -> bool:
+    """A salutation, which may be in 5-5 or a 3-1 paragraph: do not rely on its indent."""
+    if block.kind == "salutation":
+        return True
+    text = _inner(block.html).strip()
+    return block.kind == "" and text.startswith(_DEAR) and text.endswith(_COLON)
 
 
 def _bounded_before(blocks: list[_Block], i: int) -> bool:

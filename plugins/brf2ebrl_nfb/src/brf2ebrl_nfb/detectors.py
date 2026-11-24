@@ -92,8 +92,11 @@ _RE_LINE_RE = re.compile("\u2820+\u2817\u2811\u2812\u2800")
 # The "Special Symbols Used in This Volume" heading, which the list of symbols follows.
 _AFTER_SPECIAL_SYMBOLS_RE = re.compile(
     f"<h2[^>]*>{_SPECIAL_SYMBOLS}[^<]*</h2>\\s*(?:<\\?blank-line\\?>\\s*)*$")
-# A letter's address follows its date, a one line 1-1 paragraph.
-_AFTER_DATE_LINE_RE = re.compile('<p class="left-justified">[^<\n]*</p>\\s*(?:<\\?blank-line\\?>\\s*)+$')
+_DIGITS = "[⠁⠃⠉⠙⠑⠋⠛⠓⠊⠚]+"
+# A letter's inside address follows its date line, eg. ",AUGU/ #AG1 #BJBF", and a blank line.
+_AFTER_DATE_LINE_RE = re.compile(
+    f'<p class="left-justified">⠠[⠁-⣿]+⠀⠼{_DIGITS}⠂⠀⠼{_DIGITS}</p>'
+    '\\s*(?:<\\?blank-line\\?>\\s*)+$')
 
 
 def mark_article_separators(text: str, _: ParserContext) -> str:
@@ -461,6 +464,40 @@ def _follows_break(output_text: str) -> bool:
     return bool(_HEADING_CONTEXT_RE.search(tail))
 
 
+def _page_top_blank_number(output_text: str) -> str | None:
+    """The page number when the output ends with a numbered page break followed only by blank
+    lines, ie. the block starts on the page's second line and its first line held just the number."""
+    if m := _PAGE_TOP_BLANK_RE.search(output_text[-2000:].rstrip()):
+        return _BRAILLE_PAGE_PI_RE.match(m.group(1)).group(1)
+    return None
+
+
+def _next_text_line(text: str, pos: int) -> re.Match | None:
+    """The next line at pos, skipping braille page processing instructions."""
+    while pi := _BRAILLE_PAGE_PI_RE.match(text, pos):
+        pos = pi.end()
+    return _ANY_LINE_RE.match(text, pos)
+
+
+def _starts_body_paragraph(text: str, pos: int) -> bool:
+    """A 3-1 paragraph starts at pos: a line in cell 3 with its run-over at the margin."""
+    first = _next_text_line(text, pos)
+    if not first or len(first.group(1)) != 2:
+        return False
+    second = _next_text_line(text, first.end())
+    return second is not None and not second.group(1)
+
+
+def _follows_page_top_blank(text: str, end: int, output_text: str, indent: int, first_line: str,
+                            cells_per_line: int) -> bool:
+    """The block is on the second line of a numbered page whose first line holds just the page
+    number, and that first line is a real blank line: the block's first line would have fitted
+    beside the page number, and a 3-1 paragraph follows the block, as after a heading."""
+    if (number := _page_top_blank_number(output_text)) is None:
+        return False
+    return indent + len(first_line) + 3 + len(number) <= cells_per_line and _starts_body_paragraph(text, end)
+
+
 def _line_cells(text: str, cursor: int, cells_per_line: int) -> int:
     """The cells the line at cursor could fill: fewer on the first line of a numbered page, which
     also holds the page number and the three blank cells before it."""
@@ -526,15 +563,18 @@ def create_blocked_detector(indent: int, cells_per_line: int = _DEFAULT_CELLS_PE
         # does not end in a period.)
         is_long_quote = is_quote and len(text_lines) > _MAX_HEADING_LINES \
             and bool(_SENTENCE_END_RE.search(text_lines[-1]))
-        if _follows_break(output_text) and not is_long_quote:
+        follows_break = _follows_break(output_text) \
+            or _follows_page_top_blank(text, end, output_text, indent, text_lines[0], cells_per_line)
+        if follows_break and not is_long_quote:
             if starts_paragraph:
                 return None
             # A long article title after a separator is centered, which can put it in cell 5 or 7.
             if state.get("article_start", False) and _is_centered(indent, text_lines[0], cells_per_line):
                 return None
-            # So can the title of quoted material: then the lines after it are centered too.
+            # So can the title of quoted material: then the lines after it are centered too (a longer
+            # line can be further left).
             if all(_is_centered(indent, line, cells_per_line) for line in text_lines) and next_line \
-                    and len(next_line.group(1)) > indent \
+                    and len(next_line.group(1)) >= 3 \
                     and _is_centered(len(next_line.group(1)), next_line.group(2).rstrip("\u2800"), cells_per_line):
                 return None
             brl = join_lines(lines, "\u2800")
@@ -550,12 +590,54 @@ def create_blocked_detector(indent: int, cells_per_line: int = _DEFAULT_CELLS_PE
                 return None
             html = "".join(f"{line}\n" if _pi_line(line) else f'<p class="closing">{line}</p>\n' for line in lines)
             return DetectionResult(end, state, 0.92, output_text + html)
+        following = _next_text_line(text, end)
+        if not is_quote and following and len(following.group(1)) == indent - 2 \
+                and not _starts_body_paragraph(text, end):
+            # Lines in cell 3 after a cell 5 line are its run-over, and a closing has none: the
+            # last line starts a 5-3 paragraph, and the lines before it are one line 5-3 paragraphs.
+            return _five_three_paragraphs(text, end, state, output_text, lines)
         if is_quote:
             return DetectionResult(end, state, 0.96, f'{output_text}<p class="quote-block">{join_lines(lines)}</p>\n')
         html = "".join(f"{line}\n" if _pi_line(line) else f'<p class="closing">{line}</p>\n' for line in lines)
         return DetectionResult(end, state, 0.92, output_text + html)
 
     return detect_blocked
+
+
+_RUN_OVER_LINE_RE = re.compile("⠀{2}([⠁-⣿][⠀-⣿]*)\n")
+
+
+def _five_three_paragraphs(text: str, pos: int, state: DetectionState, output_text: str,
+                           lines: list[str]) -> DetectionResult:
+    """Cell 5 lines (with any page break PIs), the last of which runs over in cell 3 from pos, as
+    one line 5-3 paragraphs followed by the paragraph that runs over."""
+    css_class = "dialogue-cont" if state.get("in_dialogue", False) else "quote"
+    paragraphs: list[list[str]] = []
+    pending_pis: list[str] = []
+    for line in lines:
+        if _pi_line(line):
+            pending_pis.append(line)
+        else:
+            paragraphs.append(pending_pis + [line])
+            pending_pis = []
+    last = paragraphs[-1] + pending_pis
+    end = pos
+    pending_pis = []
+    run_overs = 0
+    while True:
+        if pi := _BRAILLE_PAGE_PI_RE.match(text, pos):
+            pending_pis.append(pi.group().rstrip("\n"))
+            pos = pi.end()
+            continue
+        # After the first run-over line, a cell 3 line followed by one at the margin starts a 3-1 paragraph.
+        if not (m := _RUN_OVER_LINE_RE.match(text, pos)) or (run_overs and _starts_body_paragraph(text, pos)):
+            break
+        last.extend(pending_pis + [m.group(1).rstrip("⠀")])
+        pending_pis = []
+        run_overs += 1
+        end = pos = m.end()
+    html = "".join(f'<p class="{css_class}">{join_lines(p)}</p>\n' for p in paragraphs[:-1] + [last])
+    return DetectionResult(end, dict(state, open_caption=False), 0.95, output_text + html)
 
 
 class _ListItem:
@@ -634,11 +716,11 @@ def create_margin_block_detector(cells_per_line: int = _DEFAULT_CELLS_PER_LINE) 
         # Run-overs of a 3-1 paragraph are at the margin and could pass for 1-3 items.
         if run_over == 2 and not has_markers and _looks_like_prose(text_lines):
             return None
-        if run_over is None and not has_markers:
+        if run_over in (None, 2) and not has_markers and _AFTER_DATE_LINE_RE.search(output_text[-1000:]):
+            # A letter's inside address: each line 1-3, a long one running over in cell 3.
+            html = _address_html(lines)
+        elif run_over is None and not has_markers:
             html = f'<p class="left-justified">{_join_margin_lines(lines)}</p>\n'
-        elif run_over == 2 and not has_markers and _AFTER_DATE_LINE_RE.search(output_text[-1000:]):
-            # An address with a long line run over in 1-3: a line break before each margin line.
-            html = f'<p class="left-justified">{_join_address_lines(lines)}</p>\n'
         else:
             html = _list_html(lines)
         return DetectionResult(end, dict(state, open_caption=False), 0.96, output_text + html)
@@ -687,7 +769,12 @@ def _join_margin_lines(lines: list[tuple[int, str, int]]) -> str:
     return "<br/>".join(join_lines(group) for group in groups)
 
 
-def _join_address_lines(lines: list[tuple[int, str, int]]) -> str:
+def _address_html(lines: list[tuple[int, str, int]]) -> str:
+    """A letter's inside address: a paragraph for each line at the margin with its run-over."""
+    return '<div class="address">\n' + "".join(f"<p>{line}</p>\n" for line in _address_lines(lines)) + "</div>\n"
+
+
+def _address_lines(lines: list[tuple[int, str, int]]) -> list[str]:
     groups: list[list[str]] = []
     pending_pis: list[str] = []
     for indent, line, _ in lines:
@@ -699,7 +786,7 @@ def _join_address_lines(lines: list[tuple[int, str, int]]) -> str:
         groups[-1].extend(pending_pis + [line])
         pending_pis = []
     groups[-1].extend(pending_pis)
-    return "<br/>".join(join_lines(group) for group in groups)
+    return [join_lines(group) for group in groups]
 
 
 def _list_html(lines: list[tuple[int, str, int]]) -> str:

@@ -54,6 +54,12 @@ Results on the three samples (ours / target, for July, Aug/Sept and October):
 - **June 2026** has no BRF in the repository, so its items are fixed by pattern only and are not checked against the June issue.
 - The optional `div.fm-group.issn` (two blank lines before the ISSN) is not done.
 
+**Round 3 review (`Converter Round 3 Issues/*.txt`):**
+- **Fixed by pattern:** a cell 5 heading after a numbered page's number-only first line, when its first line would have fitted beside the number and a 3-1 paragraph follows; cell 5 lines with cell 3 run-over are 5-3 paragraphs, not closings; a centered title whose first line is in cell 5 and whose next line is longer stays one title; a 3-1 "Dear ...:" paragraph opens a letter.
+- **Inside addresses** after a letter's date line are `div.address`, one `<p>` per line (1-3), so they are no longer rosters.
+- **Stylesheet:** no blank line before any separator; quoted letter closings in 7-7; `.address` lines 1-3.
+- **June 2026** still has no BRF, so its items are covered by tests modelled on the review (`tests/test_nfb_round3.py`).
+
 **Risk found:** `find_plugins()` imports every installed plugin, so a plugin that fails to import stops the CLI and GUI for BANA too. Making it skip a broken plugin with a warning would be a small change to `brf2ebrl/plugin.py`.
 
 ---
