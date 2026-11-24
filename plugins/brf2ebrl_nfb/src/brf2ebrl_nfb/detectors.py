@@ -25,8 +25,8 @@ import re
 from collections.abc import Callable
 
 from brf2ebrl.common import PageLayout
-from brf2ebrl.common.block_detectors import _notify_low_confidence_match
-from brf2ebrl.parser import Detector, DetectionResult, DetectionState, ParserContext
+from brf2ebrl.common.block_detectors import _braille_to_ascii, _notify_low_confidence_match
+from brf2ebrl.parser import Detector, DetectionResult, DetectionState, NotifyLevel, ParserContext
 from brf2ebrl.utils.back_translation import back_translate_contracted
 from brf2ebrl_nfb.lines import ends_with_continuation, join_lines, wraps
 from brf2ebrl_nfb.print_source import PrintIssue, match_heading, normalise
@@ -449,6 +449,14 @@ def _indented_quote_matcher(brl: str, state: DetectionState) -> tuple[str | None
 
 # The most lines a cell 5 or cell 7 heading runs to.
 _MAX_HEADING_LINES = 3
+# A line ending in a comma, perhaps followed by closing quotes or brackets.
+_COMMA_END_RE = re.compile("⠂[⠴⠠⠜⠐]*$")
+# Blank lines, braille page breaks and white space, skipped to find what comes after a block.
+_SKIP_PIS_RE = re.compile("(?:<\\?(?:blank-line|braille-page [⠀-⣿]*)\\?>|\\s)*")
+_TRAILING_BLANKS_RE = re.compile("(?:<\\?(?:blank-line|braille-page [⠀-⣿]*)\\?>|\\s)+$")
+# The last paragraph of the output, with its class.
+_LAST_P_RE = re.compile('<p class="([^"]*)">([^<]*)</p>$')
+_QUOTED_PARAGRAPH_CLASSES = ("quote", "quote-block", "quote-indent")
 # Slack for deciding whether consecutive lines of a block were wrapped or broken on purpose.
 _WRAP_SLACK = 3
 
@@ -510,17 +518,128 @@ def _pi_line(pi: str) -> bool:
     return pi.startswith("<?")
 
 
-def create_blocked_detector(indent: int, cells_per_line: int = _DEFAULT_CELLS_PER_LINE) -> Detector:
+def _brf_line_number(text: str, pos: int) -> int:
+    """The line number in the BRF file of the line at pos: braille page processing instructions
+    are on lines of their own here, but not in the BRF."""
+    return text.count("\n", 0, pos) + 1 - len(_BRAILLE_PAGE_PI_RE.findall(text, 0, pos))
+
+
+def _last_paragraph(output_text: str, skip_blank_lines: bool = False) -> tuple[str, str] | None:
+    """(class, text) of the paragraph the output ends with, ignoring braille page breaks, and blank
+    lines too when skip_blank_lines."""
+    tail = (_TRAILING_BLANKS_RE if skip_blank_lines else _TRAILING_PI_RE).sub("", output_text[-2000:])
+    m = _LAST_P_RE.search(tail)
+    return (m.group(1), m.group(2)) if m else None
+
+
+def _nothing_to_head(text: str, end: int) -> bool:
+    """No text follows the block for it to head: a separator or the end of the volume comes next."""
+    pos = _SKIP_PIS_RE.match(text, end).end()
+    return pos >= len(text) or text.startswith("<?nfb-separator", pos)
+
+
+def _is_bracketed(lines: list[str]) -> bool:
+    """The whole block is in brackets, such as "[end of excerpts]"; not a photo caption."""
+    return lines[0].startswith(_CAPTION_START) and lines[-1].endswith(_CLOSING_BRACKET) \
+        and not _PHOTO_CAPTION_RE.match(lines[0])
+
+
+def _starts_quoted_paragraph(text: str, pos: int, indent: int) -> bool:
+    """A quoted paragraph (5-3, 5-5, 7-5 or 7-7) starts at pos, after any page breaks."""
+    m = _next_text_line(text, pos)
+    return m is not None and len(m.group(1)) == indent
+
+
+def _byline_split(lines: list[str], indent: int, cells_per_line: int) -> int:
+    """The index in lines (which may hold page break PIs) of a "by ..." line ending an indented
+    heading early, or len(lines). The line before it must have ended early: had it been wrapped,
+    "by" would carry on the heading."""
+    previous = None
+    for i, line in enumerate(lines):
+        if _pi_line(line):
+            continue
+        if previous is not None and not wraps(indent + len(previous), line, cells_per_line):
+            words = [w for w in line.split("\u2800") if w]
+            if words and words[0].lstrip("\u2820") == _BY_WORD \
+                    and _is_byline_start(join_lines([_BY_WORD] + words[1:], "\u2800")):
+                return i
+        previous = line
+    return len(lines)
+
+
+def create_blocked_detector(indent: int, cells_per_line: int = _DEFAULT_CELLS_PER_LINE,
+                            parser_context: ParserContext = ParserContext(),
+                            print_issue: PrintIssue | None = None) -> Detector:
     """Lines blocked at cell 5 (indent 4) or cell 7 (indent 6).
 
-    After a blank line (or a heading) they are one heading, h2 at cell 5 and h3 at cell 7, joined
-    however many lines it takes; "Dear ...:" at cell 5 is a letter's salutation. A single line
-    that wraps onto a run-over two cells to the left is the first line of a paragraph instead.
+    Such a short block can be a heading, a salutation, closing lines, a byline or a one line quoted
+    paragraph, and is decided here in one place from the evidence together:
+    - Its own text: a final comma is a salutation or closing, never a heading (a final colon says
+      nothing); a block all in brackets, such as "[end of excerpts]", is part of the text.
+    - What comes after it: a heading heads some text, so a block followed by a separator or the end
+      of the volume is not one. A single line that wraps onto a run-over two cells to the left is
+      the first line of a paragraph.
+    - Where it is: lines straight after a closing line are closing lines; a sentence between quoted
+      paragraphs is a one line quoted paragraph.
+    - What comes before it: after a blank line, a heading or at the top of a braille page it is a
+      heading (h2 at cell 5, h3 at cell 7) unless the evidence above says otherwise, with a
+      "by ..." line ending it early split off as a byline; "Dear ...:" is a salutation.
 
-    Elsewhere, at cell 5: lines that wrap from one to the next are a blocked quotation, and short
-    lines, such as a letter's closing, are separate paragraphs."""
+    Elsewhere: lines that wrap from one to the next are a blocked quotation, and short lines, such
+    as a letter's closing, are separate paragraphs. Those decided by shape alone are logged as low
+    confidence; with the print HTML, one that is a print heading is a heading instead."""
     line_re = re.compile(f"\u2800{{{indent}}}([\u2801-\u28ff][\u2800-\u28ff]*)\n")
     tag = "h2" if indent == 4 else "h3"
+    quote_class = "quote" if indent == 4 else "quote-indent"
+
+    def closings(lines: list[str]) -> str:
+        return "".join(f"{line}\n" if _pi_line(line) else f'<p class="closing">{line}</p>\n' for line in lines)
+
+    def heading(lines: list[str]) -> str:
+        by_index = _byline_split(lines, indent, cells_per_line)
+        html = f"<{tag}>{join_lines(lines[:by_index], chr(0x2800))}</{tag}>\n"
+        if by_index < len(lines):
+            html += f'<p class="byline">{join_lines(lines[by_index:], chr(0x2800))}</p>\n'
+        return html
+
+    def not_a_heading(text: str, end: int, output_text: str, lines: list[str],
+                      text_lines: list[str]) -> str | None:
+        """The block's HTML when the evidence rules out a heading, else None."""
+        if _is_bracketed(text_lines):
+            return f'<p class="{quote_class}">{join_lines(lines)}</p>\n'
+        previous = _last_paragraph(output_text)
+        if previous and previous[0] == "closing":
+            # Straight after a closing line come the rest: a name, a title, an organisation.
+            return closings(lines)
+        brl = join_lines(lines, "\u2800")
+        if brl.startswith(_DEAR) and brl.endswith(_COLON):
+            return f'<p class="salutation">{brl}</p>\n'
+        ends_in_comma = bool(_COMMA_END_RE.search(text_lines[-1]))
+        if _nothing_to_head(text, end) or (_COMMA_END_RE.search(text_lines[0]) and len(text_lines) > 1):
+            # "Yours Truly," with a name after it, or short lines ending a piece.
+            return closings(lines)
+        if ends_in_comma:
+            return f'<p class="salutation">{brl}</p>\n'
+        before = _last_paragraph(output_text, skip_blank_lines=True)
+        if len(text_lines) == 1 and _SENTENCE_END_RE.search(text_lines[0]) and before \
+                and before[0] in _QUOTED_PARAGRAPH_CLASSES and _starts_quoted_paragraph(text, end, indent):
+            return f'<p class="{quote_class}">{brl}</p>\n'
+        return None
+
+    def print_heading(lines: list[str]) -> bool:
+        return bool(print_issue) and match_heading(
+            print_issue, _print_text(join_lines([line for line in lines if not _pi_line(line)], "\u2800")),
+            (2, 3, 4)) is not None
+
+    def low_confidence(result: DetectionResult, text: str, cursor: int, lines: list[str]) -> DetectionResult:
+        """Report a block decided by its shape alone, so a person can check it."""
+        def notify() -> None:
+            ascii_text = " / ".join(_braille_to_ascii(line) for line in lines if not _pi_line(line))
+            parser_context.notify_str(
+                NotifyLevel.WARN,
+                f'Low-confidence block at cell {indent + 1} taken as closing lines, not a heading '
+                f'(no blank line before it): "{ascii_text}" at BRF line {_brf_line_number(text, cursor)}.')
+        return DetectionResult(result.cursor, result.state, result.confidence, result.text, on_selected=notify)
 
     def detect_blocked(text: str, cursor: int, state: DetectionState, output_text: str) -> DetectionResult | None:
         # A page break before the first line is left to track_braille_pages, so that at the top of a
@@ -528,32 +647,42 @@ def create_blocked_detector(indent: int, cells_per_line: int = _DEFAULT_CELLS_PE
         if (cursor and text[cursor - 1] != "\n") or _BRAILLE_PAGE_PI_RE.match(text, cursor):
             return None
         lines: list[str] = []
-        pending_pis: list[str] = []
+        # Where each of lines starts in the text.
+        starts: list[int] = []
+        pending_pis: list[tuple[str, int]] = []
         pos = end = cursor
         while True:
             if pi := _BRAILLE_PAGE_PI_RE.match(text, pos):
-                pending_pis.append(pi.group().rstrip("\n"))
+                pending_pis.append((pi.group().rstrip("\n"), pos))
                 pos = pi.end()
                 continue
             m = line_re.match(text, pos)
             if not m:
                 break
-            lines.extend(pending_pis)
+            lines.extend(pi for pi, _ in pending_pis)
+            starts.extend(start for _, start in pending_pis)
             pending_pis = []
             lines.append(m.group(1).rstrip("\u2800"))
+            starts.append(pos)
             end = pos = m.end()
         text_lines = [line for line in lines if not _pi_line(line)]
-        if not text_lines or text_lines[0].startswith(_CAPTION_START) or _PHOTO_CAPTION_RE.match(text_lines[0]):
+        # Bracketed 7-5 and 7-7 text is left to the caption detectors.
+        if not text_lines or _PHOTO_CAPTION_RE.match(text_lines[0]) \
+                or (text_lines[0].startswith(_CAPTION_START) and (indent != 4 or not _is_bracketed(text_lines))):
             return None
         next_line = _ANY_LINE_RE.match(text, end)
-        starts_paragraph = (len(text_lines) == 1 and next_line is not None
-                            and len(next_line.group(1)) == indent - 2
-                            and wraps(indent + len(text_lines[0]), next_line.group(2),
-                                      _line_cells(text, cursor, cells_per_line))
-                            # Unless the next line runs over two cells further left still: then this
-                            # line is a heading and the next starts a paragraph, eg. a 3-1 one.
-                            and not _runs_over_to(text, next_line.end(), len(next_line.group().rstrip("\n\u2800")),
-                                                  indent - 4, cells_per_line))
+        last_index = max(i for i, line in enumerate(lines) if not _pi_line(line))
+        # The last line wraps onto a run-over two cells to the left, so it starts a paragraph.
+        last_starts_paragraph = (next_line is not None
+                                 and len(next_line.group(1)) == indent - 2
+                                 and wraps(indent + len(text_lines[-1]), next_line.group(2),
+                                           _line_cells(text, starts[last_index], cells_per_line))
+                                 # Unless the next line runs over two cells further left still: then
+                                 # the line is a heading and the next starts a paragraph, eg. a 3-1 one.
+                                 and not _runs_over_to(text, next_line.end(),
+                                                       len(next_line.group().rstrip("\n\u2800")),
+                                                       indent - 4, cells_per_line))
+        starts_paragraph = len(text_lines) == 1 and last_starts_paragraph
         pairs = list(zip(text_lines, text_lines[1:]))
         # Most lines wrapped: a blocked quotation; else short lines such as a letter's closing.
         wrapped = sum(wraps(indent + len(a), b, cells_per_line) for a, b in pairs)
@@ -563,8 +692,13 @@ def create_blocked_detector(indent: int, cells_per_line: int = _DEFAULT_CELLS_PE
         # does not end in a period.)
         is_long_quote = is_quote and len(text_lines) > _MAX_HEADING_LINES \
             and bool(_SENTENCE_END_RE.search(text_lines[-1]))
+        # At the top of a braille page the blank line before a heading is often left out, so judge
+        # the block as if it were there when a 3-1 paragraph follows it, as one follows a heading.
+        at_page_top = bool(_AT_PAGE_TOP_RE.search(text, max(0, cursor - 40), cursor)) \
+            or _page_top_blank_number(output_text) is not None
         follows_break = _follows_break(output_text) \
-            or _follows_page_top_blank(text, end, output_text, indent, text_lines[0], cells_per_line)
+            or _follows_page_top_blank(text, end, output_text, indent, text_lines[0], cells_per_line) \
+            or (at_page_top and _starts_body_paragraph(text, end))
         if follows_break and not is_long_quote:
             if starts_paragraph:
                 return None
@@ -577,19 +711,33 @@ def create_blocked_detector(indent: int, cells_per_line: int = _DEFAULT_CELLS_PE
                     and len(next_line.group(1)) >= 3 \
                     and _is_centered(len(next_line.group(1)), next_line.group(2).rstrip("\u2800"), cells_per_line):
                 return None
-            brl = join_lines(lines, "\u2800")
+            if last_starts_paragraph:
+                # A heading straight before a paragraph starting in the same cell, eg. a 5-3 one.
+                k = last_index
+                while k and _pi_line(lines[k - 1]):
+                    k -= 1
+                end, lines, text_lines = starts[k], lines[:k], text_lines[:-1]
             new_state = dict(state, in_dialogue=False, open_caption=False)
-            if indent == 4 and brl.startswith(_DEAR) and brl.endswith(_COLON):
-                return DetectionResult(end, new_state, 0.96, f'{output_text}<p class="salutation">{brl}</p>\n')
-            return DetectionResult(end, new_state, 0.96, f"{output_text}<{tag}>{brl}</{tag}>\n")
+            html = not_a_heading(text, end, output_text, lines, text_lines) or heading(lines)
+            return DetectionResult(end, new_state, 0.96, output_text + html)
+        # Inside the text. The evidence can still say what the block is.
+        if (html := not_a_heading(text, end, output_text, lines, text_lines)) is not None \
+                and (_is_bracketed(text_lines) or "closing" in html):
+            return DetectionResult(end, state, 0.96, output_text + html)
+        if not is_quote and any(_COMMA_END_RE.search(line) for line in text_lines):
+            # "Sincerely," and the like: closing lines.
+            return DetectionResult(end, state, 0.92, output_text + closings(lines))
         if indent != 4:
             # Short lines in cell 7 inside the text, such as the closing of a quoted 5-3 letter. A
-            # heading at the top of a page has no blank line before it, so it is left to the shared
-            # cell heading detector.
-            if is_quote or _AT_PAGE_TOP_RE.search(text, max(0, cursor - 40), cursor):
+            # heading at the top of a page with no 3-1 paragraph after it is left to the shared cell
+            # heading detector.
+            if is_quote or at_page_top:
                 return None
-            html = "".join(f"{line}\n" if _pi_line(line) else f'<p class="closing">{line}</p>\n' for line in lines)
-            return DetectionResult(end, state, 0.92, output_text + html)
+            if print_heading(lines):
+                return DetectionResult(end, dict(state, in_dialogue=False, open_caption=False), 0.93,
+                                       output_text + heading(lines))
+            return low_confidence(DetectionResult(end, state, 0.92, output_text + closings(lines)),
+                                  text, cursor, lines)
         following = _next_text_line(text, end)
         if not is_quote and following and len(following.group(1)) == indent - 2 \
                 and not _starts_body_paragraph(text, end):
@@ -598,8 +746,11 @@ def create_blocked_detector(indent: int, cells_per_line: int = _DEFAULT_CELLS_PE
             return _five_three_paragraphs(text, end, state, output_text, lines)
         if is_quote:
             return DetectionResult(end, state, 0.96, f'{output_text}<p class="quote-block">{join_lines(lines)}</p>\n')
-        html = "".join(f"{line}\n" if _pi_line(line) else f'<p class="closing">{line}</p>\n' for line in lines)
-        return DetectionResult(end, state, 0.92, output_text + html)
+        if print_heading(lines):
+            return DetectionResult(end, dict(state, in_dialogue=False, open_caption=False), 0.93,
+                                   output_text + heading(lines))
+        return low_confidence(DetectionResult(end, state, 0.92, output_text + closings(lines)),
+                              text, cursor, lines)
 
     return detect_blocked
 
@@ -847,8 +998,8 @@ def create_nfb_block_detectors(page_layout: PageLayout, parser_context: ParserCo
         # 5-3 paragraphs outside transcripts, eg. a quoted news item.
         create_shape_paragraph_detector(4, 2, _quote_matcher, 0.94, first_line_must_wrap=True, cells_per_line=cells),
         # Headings, salutations, closings and blocked quotations at cell 5 or 7.
-        create_blocked_detector(4, cells),
-        create_blocked_detector(6, cells),
+        create_blocked_detector(4, cells, parser_context, print_issue),
+        create_blocked_detector(6, cells, parser_context, print_issue),
         # Lists and 1-1 paragraphs starting at the margin.
         create_margin_block_detector(cells),
         # Body paragraphs in 3-1. A speaker line at the margin starts a transcript, not a run-over.

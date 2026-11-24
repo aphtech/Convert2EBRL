@@ -140,6 +140,13 @@ p.separator {
   margin: 0;
 }
 
+/* A byline under a cell 7 heading, 7-7 */
+h3 + p.byline {
+  text-align: left;
+  margin-left: 6ch;
+  text-indent: 0;
+}
+
 /* Photo captions, 7-5 */
 p.caption {
   margin: 0 0 0 4ch;

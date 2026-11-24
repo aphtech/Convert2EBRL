@@ -42,6 +42,10 @@ _CC_RE = re.compile("(?:<li>)?\u2820\u2820\u2809\u2809\u2812")
 _TRANSCRIPT_KINDS = {"dialogue", "dialogue-cont", "quote-indent", "direction", "caption"}
 _QUOTE_KINDS = {"quote", "quote-block", "quote-indent", "closing", "salutation", "centered", "quoted-title"}
 _HEADING_KINDS = {"heading", "title", "quoted-title"}
+_QUOTED_PARAGRAPHS = {"quote", "quote-block", "quote-indent"}
+# Brackets: ".<" and ".>".
+_OPEN_BRACKET = "⠨⠣"
+_CLOSE_BRACKET = "⠨⠜"
 # Blocks of the article text, after which a centered title starts quoted material.
 _BODY_KINDS = {"", "quote", "quote-block", "quote-indent", "dialogue", "dialogue-cont", "left-justified", "list"}
 
@@ -230,23 +234,54 @@ def _bounded_after(blocks: list[_Block], i: int) -> bool:
         or blocks[i + 1].kind in _HEADING_KINDS or blocks[i + 1].kind == "separator"
 
 
+def _is_bracketed(block: _Block) -> bool:
+    """A quoted paragraph all in brackets, such as "[end of excerpts]"."""
+    text = _inner(block.html).strip()
+    return block.kind in _QUOTED_PARAGRAPHS and text.startswith(_OPEN_BRACKET) and text.endswith(_CLOSE_BRACKET)
+
+
+def _headings_inside(blocks: list[_Block], j: int, group: str | None) -> int:
+    """The last of the headings after block j when a quoted paragraph follows them, as they are
+    headings of the quoted text, else j."""
+    k = j + 1
+    while k < len(blocks) and blocks[k].kind == "heading" and blocks[k].group == group:
+        k += 1
+    if k == j + 1 or k == len(blocks):
+        return j
+    after = blocks[k]
+    return k - 1 if after.kind in _QUOTED_PARAGRAPHS and after.group == group and not after.blank_before else j
+
+
 def _quoted_material(blocks: list[_Block], sets: list[_Set]) -> None:
     """Runs of quoted blocks set off by blank lines (or a page break) before and after, also inside
     a letter.
 
     A blank line ends a run; two quoted runs next to each other get one blank line between them,
-    as the stylesheet's margins collapse."""
+    as the stylesheet's margins collapse. Quoted text can have its own headings: a heading after
+    quoted paragraphs, perhaps after a blank line, followed by more quoted paragraphs does not end
+    the run, and a bracketed note after the quoted paragraphs, such as "[end of excerpts]", is its
+    last block. Such a run ends where the article's text resumes."""
     i = 0
     while i < len(blocks):
         if blocks[i].kind not in _QUOTE_KINDS or blocks[i].group not in (None, "letter"):
             i += 1
             continue
+        group = blocks[i].group
         j = i
-        while j + 1 < len(blocks) and blocks[j + 1].kind in _QUOTE_KINDS - {"quoted-title"} \
-                and blocks[j + 1].group == blocks[i].group and not blocks[j + 1].blank_before:
-            j += 1
-        if _bounded_before(blocks, i) and _bounded_after(blocks, j) \
-                and any(b.kind in ("quote", "quote-block", "quote-indent") for b in blocks[i:j + 1]):
+        has_headings = False
+        while j + 1 < len(blocks):
+            following = blocks[j + 1]
+            if following.kind in _QUOTE_KINDS - {"quoted-title"} and following.group == group \
+                    and not following.blank_before:
+                j += 1
+            elif blocks[j].kind in _QUOTED_PARAGRAPHS and (k := _headings_inside(blocks, j, group)) > j:
+                j, has_headings = k + 1, True
+            elif blocks[j].kind in _QUOTED_PARAGRAPHS and _is_bracketed(following) and following.group == group:
+                j += 1
+            else:
+                break
+        if _bounded_before(blocks, i) and (has_headings or _bounded_after(blocks, j)) \
+                and any(b.kind in _QUOTED_PARAGRAPHS for b in blocks[i:j + 1]):
             _wrap(blocks, sets, i, j, "blockquote")
         i = j + 1
 
