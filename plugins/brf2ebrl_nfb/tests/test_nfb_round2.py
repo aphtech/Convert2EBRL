@@ -73,6 +73,8 @@ def test_closing_of_a_quoted_letter_in_cell_7_is_not_a_heading():
         "      ,M>K",
         "",
         "    ,! ,SUB/.E ( ! ,SUIT",
+        "  ,! COMPLA9T WE FIL$ >GUES1 Z EXPLA9$",
+        "ABV4",
     ]
     html, _ = convert([TITLE_PAGE, body])
     assert elements(html, "p", "closing") == [brl(",S9C]ELY1"), brl(",M>K")]
