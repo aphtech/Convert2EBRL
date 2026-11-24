@@ -82,10 +82,12 @@ def test_letter_date_address_salutation_and_closing():
     ]
     html, _ = convert([TITLE_PAGE, body])
     assert not re.search("<li[ >]", html) and "<h2" not in html
-    assert elements(html, "p", "left-justified") == [
-        brl(",AUGU/ #F1 #BJBF"),
-        "<br/>".join(brl(line) for line in [",! ,HONORABLE ,JOHN ,?UNE", ",MAJOR;Y ,L1D]",
-                                            "#EAA ,DIRKS5 ,S5ATE ,(FICE ,BUILD+", ",WA%+TON1 ,,DC #BJEAJ"])]
+    assert elements(html, "p", "left-justified") == [brl(",AUGU/ #F1 #BJBF")]
+    # The inside address: one paragraph per line (Round 3).
+    address = re.search('<div class="address">(.*?)</div>', html, re.S).group(1)
+    assert elements(address, "p") == [brl(line) for line in [",! ,HONORABLE ,JOHN ,?UNE", ",MAJOR;Y ,L1D]",
+                                                             "#EAA ,DIRKS5 ,S5ATE ,(FICE ,BUILD+",
+                                                             ",WA%+TON1 ,,DC #BJEAJ"]]
     assert elements(html, "p", "salutation") == [brl(",DE> ,MAJOR;Y ,L1D] ,?UNE3")]
     assert elements(html, "p", "closing") == [brl(",S9C]ELY1"), brl(",M>K ,A4 ,RI3OBONO1 ,PRESID5T"),
                                               brl(",NA;NAL ,F$]A;N ( ! ,BL")]
