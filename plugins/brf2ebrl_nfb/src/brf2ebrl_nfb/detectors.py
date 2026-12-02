@@ -603,20 +603,23 @@ def create_blocked_detector(indent: int, cells_per_line: int = _DEFAULT_CELLS_PE
         return html
 
     def not_a_heading(text: str, end: int, output_text: str, lines: list[str],
-                      text_lines: list[str]) -> str | None:
-        """The block's HTML when the evidence rules out a heading, else None."""
+                      text_lines: list[str], runs_on: bool = False) -> str | None:
+        """The block's HTML when the evidence rules out a heading, else None. runs_on says the block's
+        lines wrap or its last line runs over to the next line, as a paragraph's do."""
         if _is_bracketed(text_lines):
             return f'<p class="{quote_class}">{join_lines(lines)}</p>\n'
         previous = _last_paragraph(output_text)
-        if previous and previous[0] == "closing":
-            # Straight after a closing line come the rest: a name, a title, an organisation.
+        if previous and previous[0] == "closing" and not runs_on:
+            # Straight after a closing line come the rest: a name, a title, an organisation. They are
+            # short lines; a line running over to the next starts a paragraph.
             return closings(lines)
         brl = join_lines(lines, "\u2800")
         if brl.startswith(_DEAR) and brl.endswith(_COLON):
             return f'<p class="salutation">{brl}</p>\n'
         ends_in_comma = bool(_COMMA_END_RE.search(text_lines[-1]))
-        if _nothing_to_head(text, end) or (_COMMA_END_RE.search(text_lines[0]) and len(text_lines) > 1):
-            # "Yours Truly," with a name after it, or short lines ending a piece.
+        if _nothing_to_head(text, end):
+            # Short lines ending a piece, such as "Yours Truly," with a name after it. (A heading's
+            # first line can end in a comma too: "The Evidence Base: Literacy," / "Employment ...".)
             return closings(lines)
         if ends_in_comma:
             return f'<p class="salutation">{brl}</p>\n'
@@ -718,10 +721,11 @@ def create_blocked_detector(indent: int, cells_per_line: int = _DEFAULT_CELLS_PE
                     k -= 1
                 end, lines, text_lines = starts[k], lines[:k], text_lines[:-1]
             new_state = dict(state, in_dialogue=False, open_caption=False)
-            html = not_a_heading(text, end, output_text, lines, text_lines) or heading(lines)
+            html = not_a_heading(text, end, output_text, lines, text_lines, is_quote) or heading(lines)
             return DetectionResult(end, new_state, 0.96, output_text + html)
         # Inside the text. The evidence can still say what the block is.
-        if (html := not_a_heading(text, end, output_text, lines, text_lines)) is not None \
+        if (html := not_a_heading(text, end, output_text, lines, text_lines,
+                                  is_quote or last_starts_paragraph)) is not None \
                 and (_is_bracketed(text_lines) or "closing" in html):
             return DetectionResult(end, state, 0.96, output_text + html)
         if not is_quote and any(_COMMA_END_RE.search(line) for line in text_lines):
