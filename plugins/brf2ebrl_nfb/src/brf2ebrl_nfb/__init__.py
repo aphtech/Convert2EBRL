@@ -30,10 +30,11 @@ from brf2ebrl.common.selectors import most_confident_detector
 from brf2ebrl.common.table_detectors import create_listed_detector, create_table_detector, create_column_row_detector
 from brf2ebrl.common.volume_markers import remove_volume_markers
 from brf2ebrl.parser import detector_parser, Parser, ParserContext
-from brf2ebrl.plugin import create_plugin
+from brf2ebrl.plugin import create_plugin, is_print_html
 from brf2ebrl_bana.tn_detectors import tn_indicators_block_matcher, tag_inline_tn, tag_symbols_list_tn
 
 from brf2ebrl_nfb.bundler import NfbZippedBundler
+from brf2ebrl_nfb.html_source import create_print_html_parser
 from brf2ebrl_nfb.links import create_link_pass
 from brf2ebrl_nfb.detectors import create_nfb_block_detectors, mark_article_separators
 from brf2ebrl_nfb.groups import group_blocks
@@ -68,6 +69,9 @@ def create_brf2ebrl_parser(
         *args,
         **kwargs
 ) -> Sequence[Parser]:
+    # A print HTML chosen on its own is converted straight to braille, without any BRF.
+    if is_print_html(brf_path):
+        return create_print_html_parser(brf_path)
     # The newsletter has no running heads, so detect_running_heads is ignored.
     page_layout = nfb_page_layout(page_layout)
     # The issue's print HTML is used, when it is next to the BRF, to refine links and headings.
@@ -242,4 +246,5 @@ def _create_image_detection_parser_pass(brf_path, images_path, output_path, page
 PLUGIN = create_plugin(plugin_id=PLUGIN_ID, name="Convert NFB Braille Monitor BRF to eBraille",
                        brf_parser_factory=create_brf2ebrl_parser,
                        file_mapper=lambda input_file, index: f"vol{index}.html",
-                       bundler_factory=NfbZippedBundler)
+                       bundler_factory=NfbZippedBundler,
+                       print_html_input=True)

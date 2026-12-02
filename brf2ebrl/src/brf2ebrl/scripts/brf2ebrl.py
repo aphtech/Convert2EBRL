@@ -14,7 +14,7 @@ from glob import glob
 from brf2ebrl import convert, ParserContext
 from brf2ebrl.common import PageNumberPosition, PageLayout
 from brf2ebrl.parser import EBrailleParserOptions
-from brf2ebrl.plugin import find_plugins
+from brf2ebrl.plugin import find_plugins, check_input_files
 
 DISCOVERED_PARSER_PLUGINS = find_plugins()
 
@@ -90,7 +90,7 @@ def main():
     debug_args = arg_parser.add_argument_group(title="Debug options")
     debug_args.add_argument("-pp", "--parser-passes", type=int, default=None, help="Only run number of parser passes.")
     arg_parser.add_argument("-o", "--output", dest="output_file", help="The output file name", required=True)
-    arg_parser.add_argument("brfs", help="The input BRFs to convert", nargs="+")
+    arg_parser.add_argument("brfs", help="The input BRFs to convert, or one print HTML file for a parser that accepts it (eg. NFB)", nargs="+")
     args = arg_parser.parse_args()
 
     try:
@@ -114,6 +114,8 @@ def main():
         arg_parser.exit()
     else:
         input_brf = [x for f in input_brf for x in sorted(glob(f), key=lambda x: x.lower())]
+        if problem := check_input_files(parser_plugin[0], input_brf):
+            arg_parser.exit(status=-4, message=f"{problem}\n")
 
     output_ebrf = args.output_file
     output_file_path = os.path.split(output_ebrf)[0]
