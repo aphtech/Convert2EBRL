@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QWidget, QDialogButtonBox, QVBoxLayout, \
     QInputDialog
 from brf2ebrl.common import PageLayout
 from brf2ebrl.parser import EBrailleParserOptions
-from brf2ebrl.plugin import find_plugins
+from brf2ebrl.plugin import find_plugins, check_input_files
 
 from convert2ebrl.convert_task import ConvertTask, Notification
 from convert2ebrl.settings import SettingsProfile
@@ -216,6 +216,9 @@ class Brf2EbrfWidget(QWidget):
             QMessageBox.critical(self, "No converter", "No conversion plugin is selected or installed.")
             return
         brf_list = expand_input_brfs(self._brf2ebrf_form.input_brfs)
+        if problem := check_input_files(selected_plugin, brf_list):
+            QMessageBox.warning(self, "Cannot convert these files", problem)
+            return
         num_of_inputs = len(brf_list)
         output_ebrf = self._brf2ebrf_form.output_ebrf
         if os.path.exists(output_ebrf):

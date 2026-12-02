@@ -30,6 +30,27 @@ from brf2ebrl.utils.metadata import DEFAULT_METADATA, MetadataItem, ensure_defau
 from brf2ebrl.utils.opf import PACKAGE, METADATA, MANIFEST, SPINE, ITEM, ITEMREF, META, FORMAT, DATE
 
 _HEADING_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6")
+# Extensions of a print HTML file, which a plugin may accept in place of the BRFs.
+PRINT_HTML_EXTENSIONS = (".htm", ".html")
+
+
+def is_print_html(path: str) -> bool:
+    return os.path.splitext(path)[1].lower() in PRINT_HTML_EXTENSIONS
+
+
+def check_input_files(plugin: "Plugin", input_files: Sequence[str]) -> str | None:
+    """Why the inputs cannot be converted by the plugin, or None when they can.
+
+    A print HTML file is only accepted by a plugin that converts print HTML, and only on its own:
+    mixed with BRFs it would become an extra volume repeating the issue."""
+    html_files = [f for f in input_files if is_print_html(f)]
+    if not html_files:
+        return None
+    if not plugin.print_html_input:
+        return f"The {plugin.name} converter cannot convert print HTML files, choose BRF files instead."
+    if len(input_files) > 1:
+        return "Choose either the BRF files or one print HTML file, not both."
+    return None
 
 
 def find_plugins():
@@ -220,6 +241,11 @@ class Plugin(ABC):
         """A name which will be displayed to users"""
         return self._name
 
+    @property
+    def print_html_input(self) -> bool:
+        """Whether a single print HTML file can be converted in place of the BRFs."""
+        return False
+
     @abstractmethod
     def create_brf_parser(
             self,
@@ -241,11 +267,17 @@ class Plugin(ABC):
 
 
 class _DelegatingPluginImpl(Plugin):
-    def __init__(self, plugin_id: str, name: str, brf_parser_factory, file_mapper, bundler_factory):
+    def __init__(self, plugin_id: str, name: str, brf_parser_factory, file_mapper, bundler_factory,
+                 print_html_input: bool = False):
         super().__init__(plugin_id, name)
         self._brf_parser_factory = brf_parser_factory
         self._file_mapper = file_mapper
         self._bundler_factory = bundler_factory
+        self._print_html_input = print_html_input
+
+    @property
+    def print_html_input(self) -> bool:
+        return self._print_html_input
 
     def create_brf_parser(
             self,
@@ -262,7 +294,10 @@ class _DelegatingPluginImpl(Plugin):
 
 
 def create_plugin(plugin_id: str, name: str, brf_parser_factory,
-                  file_mapper, bundler_factory=EBrlZippedBundler) -> Plugin:
-    """Create a plugin by providing the information required"""
+                  file_mapper, bundler_factory=EBrlZippedBundler, print_html_input: bool = False) -> Plugin:
+    """Create a plugin by providing the information required.
+
+    With print_html_input the plugin also accepts one print HTML file (see check_input_files); its
+    parser factory is then given that file as brf_path and must convert it."""
     return _DelegatingPluginImpl(plugin_id, name, brf_parser_factory=brf_parser_factory, file_mapper=file_mapper,
-                                 bundler_factory=bundler_factory)
+                                 bundler_factory=bundler_factory, print_html_input=print_html_input)

@@ -27,6 +27,7 @@ class ConversionGeneralSettingsWidget(QWidget):
 
     def __init__(self, plugins: Mapping[str, Plugin] | None = None, parent: QObject | None = None):
         super().__init__(parent)
+        self._plugins = dict(plugins or {})
         layout = QFormLayout(self)
         self._plugin_combo = QComboBox()
         self._plugin_combo.setEditable(False)
@@ -120,12 +121,20 @@ class ConversionGeneralSettingsWidget(QWidget):
                 settings.setValue(LAST_DIR_SETTING_KEY, input_dir)
             return [input_dir]
         else:
+            # A converter such as NFB can also take the issue's print HTML on its own, in place of the BRFs.
+            file_filter = "Braille Ready Files (*.brf)"
+            if self._selected_plugin_accepts_print_html():
+                file_filter += ";;Print HTML (*.htm *.html)"
             input_files = QFileDialog.getOpenFileNames(
-                parent=x, dir=default_dir, filter="Braille Ready Files (*.brf)"
+                parent=x, dir=default_dir, filter=file_filter
             )[0]
             if input_files:
                 settings.setValue(LAST_DIR_SETTING_KEY, os.path.dirname(input_files[0]))
             return input_files
+
+    def _selected_plugin_accepts_print_html(self) -> bool:
+        plugin = next((p for p in self._plugins.values() if p.id == self.selected_plugin_id), None)
+        return plugin is not None and plugin.print_html_input
 
     @property
     def selected_plugin_id(self) -> str | None:
