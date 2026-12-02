@@ -303,6 +303,11 @@ p.closing {
   text-indent: 0;
 }
 
+/* A salutation is set off by a blank line before it */
+p.salutation {
+  margin-top: 1rem;
+}
+
 /* Closing lines of a quoted letter, 7-7 */
 blockquote p.closing {
   margin-left: 6ch;

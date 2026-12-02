@@ -280,9 +280,16 @@ def _quoted_material(blocks: list[_Block], sets: list[_Set]) -> None:
                 j += 1
             else:
                 break
-        if _bounded_before(blocks, i) and (has_headings or _bounded_after(blocks, j)) \
+        # Quoted text can start with its heading: one after a blank line followed straight away by a
+        # quoted paragraph.
+        start = i
+        if i and blocks[i - 1].kind == "heading" and blocks[i - 1].group == group \
+                and blocks[i].kind in _QUOTED_PARAGRAPHS and not blocks[i].blank_before \
+                and not blocks[i].page_before and (blocks[i - 1].blank_before or blocks[i - 1].page_before):
+            start = i - 1
+        if _bounded_before(blocks, start) and (has_headings or _bounded_after(blocks, j)) \
                 and any(b.kind in _QUOTED_PARAGRAPHS for b in blocks[i:j + 1]):
-            _wrap(blocks, sets, i, j, "blockquote")
+            _wrap(blocks, sets, start, j, "blockquote")
         i = j + 1
 
 
