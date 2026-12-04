@@ -115,23 +115,36 @@ class OpfFileEntry:
     is_nav_document: bool = False
 
 
+EBRAILLE_FORMAT = "eBraille 1.0"
+# Tactile graphic formats allowed in a11y:tactileGraphics, keyed by media type.
+_TACTILE_GRAPHIC_FORMATS = {"image/jpeg": "JPG", "image/png": "PNG", "image/svg+xml": "SVG", "application/pdf": "PDF"}
+
+
+def _tactile_graphics_value(file_entries: dict[str, OpfFileEntry]) -> str:
+    """a11y:tactileGraphics value: "none", or the formats used, most used first (e.g. "PNG, PDF")."""
+    def format_name(media_type: str) -> str:
+        if media_type in _TACTILE_GRAPHIC_FORMATS:
+            return _TACTILE_GRAPHIC_FORMATS[media_type]
+        extension = _MIMETYPES.guess_extension(media_type)
+        return extension[1:].upper() if extension else media_type
+    counts = Counter(format_name(d.media_type) for d in file_entries.values() if d.tactile_graphic)
+    if not counts:
+        return "none"
+    return ", ".join(f for f, _ in sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+
+
 def _create_opf_str(file_entries: dict[str, OpfFileEntry],
                     metadata_entries: Iterable[MetadataItem] = DEFAULT_METADATA) -> bytes:
     files_list = [(f"file{i}", n, d.media_type, d.in_spine, d.is_nav_document) for i, (n, (d)) in
                   enumerate(file_entries.items())]
-    graphic_types = " ".join(sorted(
-        Counter(_MIMETYPES.guess_extension(d.media_type)[1:] for n, d in file_entries.items() if d.tactile_graphic),
-        key=lambda item: item[1], reverse=True))
     opf = PACKAGE(
         {"unique-identifier": "bookid", "version": "3.0"},
         METADATA(
             # Auto generated metadata
-            FORMAT("1.0"),
+            FORMAT(EBRAILLE_FORMAT),
             DATE(date.today().isoformat()),
-            META({"property": "dcterms:modified"}, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M%SZ")),
-            *([META({"property": "a11y:tactileGraphics"}, "false")] if not graphic_types else [
-                META({"property": "a11y:tactileGraphics"}, "true"),
-                META({"property": "a11y:graphicType"}, graphic_types)]),
+            META({"property": "dcterms:modified"}, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")),
+            META({"property": "a11y:tactileGraphics"}, _tactile_graphics_value(file_entries)),
             # User defined metadata
             *[x.to_xml() for x in ensure_default_metadata(metadata_entries)],
         ),
