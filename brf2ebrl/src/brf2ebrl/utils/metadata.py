@@ -120,6 +120,20 @@ DEFAULT_METADATA = [
     Producer()
 ]
 
+PLACEHOLDER_VALUES = (None, "", "-")
+
+
+def is_unset(item: MetadataItem) -> bool:
+    """True if the item still has a placeholder value rather than real data."""
+    value = item.value
+    return value in PLACEHOLDER_VALUES or (isinstance(value, str) and value.strip() in PLACEHOLDER_VALUES)
+
+
+def find_unset_metadata(data: Iterable[MetadataItem]) -> list[MetadataItem]:
+    """The items that would be written with placeholder values, including missing required items."""
+    return [item for item in ensure_default_metadata(data) if is_unset(item)]
+
+
 def ensure_default_metadata(data: Iterable[MetadataItem]) -> Iterable[MetadataItem]:
     """Add a fresh default item for every default type missing from data.
 

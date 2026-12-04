@@ -65,3 +65,14 @@ def test_each_package_gets_fresh_defaults():
     second = etree.fromstring(_create_opf_str({}))
     get_id = lambda opf: opf.xpath("//dc:identifier/text()", namespaces=NS)
     assert get_id(first) != get_id(second)
+
+
+def test_find_unset_metadata_defaults():
+    from brf2ebrl.utils.metadata import find_unset_metadata
+    assert sorted(i.name for i in find_unset_metadata([])) == ["Copyrighted", "Creator", "Producer", "Title"]
+
+
+def test_find_unset_metadata_filled():
+    from brf2ebrl.utils.metadata import find_unset_metadata, Creator, Producer
+    items = [Title("Book"), Creator("Author"), Producer("  -  "), DateCopyrighted("2009")]
+    assert [i.name for i in find_unset_metadata(items)] == ["Producer"]

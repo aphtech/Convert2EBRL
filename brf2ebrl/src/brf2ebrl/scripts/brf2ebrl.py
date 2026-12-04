@@ -15,6 +15,7 @@ from brf2ebrl import convert, ParserContext
 from brf2ebrl.common import PageNumberPosition, PageLayout
 from brf2ebrl.parser import EBrailleParserOptions
 from brf2ebrl.plugin import find_plugins, check_input_files
+from brf2ebrl.utils.metadata import find_unset_metadata
 
 DISCOVERED_PARSER_PLUGINS = find_plugins()
 
@@ -142,6 +143,9 @@ def main():
     )
     running_heads = args.running_heads
     notifications = []
+    if unset := find_unset_metadata([]):
+        logging.warning("The command line cannot set metadata yet, so the package will contain placeholder values for: "
+                        f"{', '.join(i.name for i in unset)}. Use the Convert2EBRL application to set them.")
     parser_options = {EBrailleParserOptions.page_layout: page_layout, EBrailleParserOptions.images_path: input_images, EBrailleParserOptions.detect_running_heads: running_heads}
     convert(parser_plugin[0], input_brf_list=input_brf, output_ebrf=output_ebrf, parser_passes=args.parser_passes, parser_context=ParserContext(notify=lambda l,s: notifications.append(f"{logging.getLevelName(l)}: {s()}"), options=parser_options))
     if notifications:

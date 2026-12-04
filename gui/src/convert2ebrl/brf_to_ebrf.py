@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QWidget, QDialogButtonBox, QVBoxLayout, \
 from brf2ebrl.common import PageLayout
 from brf2ebrl.parser import EBrailleParserOptions
 from brf2ebrl.plugin import find_plugins, check_input_files
+from brf2ebrl.utils.metadata import MetadataItem
 
 from convert2ebrl.convert_task import ConvertTask, Notification
 from convert2ebrl.settings import SettingsProfile
@@ -31,6 +32,25 @@ from convert2ebrl.utils import RunnableAdapter, load_settings_profiles, save_set
 DISCOVERED_PARSER_PLUGINS = find_plugins()
 # The same plugins keyed by plugin id (find_plugins() keys them by entry point name).
 PLUGINS_BY_ID = {plugin.id: plugin for plugin in DISCOVERED_PARSER_PLUGINS.values()}
+
+def describe_names(names: list[str]) -> str:
+    """Join names for a sentence: 'A', 'A and B', 'A, B and C'."""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def confirm_convert_with_unset_metadata(parent: QWidget, unset: list[MetadataItem]) -> bool:
+    """Ask whether to convert even though some metadata is not filled in. Editing is the default answer."""
+    box = QMessageBox(QMessageBox.Icon.Warning, "Metadata not filled in",
+                      f"These metadata fields are not filled in: {describe_names([i.name for i in unset])}.\n\n"
+                      "Choose Edit metadata to fill them in, or Convert anyway to use placeholder values.",
+                      parent=parent)
+    edit_button = box.addButton("Edit metadata", QMessageBox.ButtonRole.RejectRole)
+    convert_button = box.addButton("Convert anyway", QMessageBox.ButtonRole.AcceptRole)
+    box.setDefaultButton(edit_button)
+    box.setEscapeButton(edit_button)
+    box.exec()
+    return box.clickedButton() is convert_button
+
 
 class SettingsProfilesWidget(QWidget):
     currentSettingsProfileChanged = Signal(SettingsProfile)
@@ -135,6 +155,7 @@ class Brf2EbrfWidget(QWidget):
         self._profiles_tool = SettingsProfilesWidget()
         layout.addWidget(self._profiles_tool)
         tab_widget = QTabWidget()
+        self._tab_widget = tab_widget
         self._brf2ebrf_form = ConversionGeneralSettingsWidget(PLUGINS_BY_ID)
         tab_widget.addTab(self._brf2ebrf_form, "General")
         self._page_settings_form = ConversionPageSettingsWidget()
@@ -218,6 +239,10 @@ class Brf2EbrfWidget(QWidget):
         brf_list = expand_input_brfs(self._brf2ebrf_form.input_brfs)
         if problem := check_input_files(selected_plugin, brf_list):
             QMessageBox.warning(self, "Cannot convert these files", problem)
+            return
+        if (unset := self._metadata_form.unset_entries()) and not confirm_convert_with_unset_metadata(self, unset):
+            self._tab_widget.setCurrentWidget(self._metadata_form)
+            self._metadata_form.focus_entry(unset[0])
             return
         num_of_inputs = len(brf_list)
         output_ebrf = self._brf2ebrf_form.output_ebrf

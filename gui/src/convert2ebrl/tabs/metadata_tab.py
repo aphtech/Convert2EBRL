@@ -11,7 +11,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QTableView, QAbstractItemView, QGroupBox, QHBoxLayout, QPushButton, \
     QMenu
 from brf2ebrl.utils.metadata import MetadataItem, Creator, Title, Identifier, Language, BrailleSystem, DateCopyrighted, \
-    PublicationDate, Producer, CellType, CompleteTranscription
+    PublicationDate, Producer, CellType, CompleteTranscription, find_unset_metadata
 
 from convert2ebrl.metadata.metadata_delegate import MetadataItemDelegate
 from convert2ebrl.metadata.metadata_model import MetadataTableModel
@@ -55,6 +55,14 @@ class MetadataTableWidget(QGroupBox):
     @property
     def model(self) -> MetadataTableModel:
         return self._table_model
+    def focus_item(self, item: MetadataItem) -> bool:
+        """Select the row holding this item and give the table focus. False if the item is not in this table."""
+        row = next((r for r, e in enumerate(self._table_model.metadata_entries) if e is item), -1)
+        if row < 0:
+            return False
+        self._table_view.setCurrentIndex(self._table_model.index(row, 0))
+        self._table_view.setFocus()
+        return True
     def add_metadata_item(self, item: MetadataItem):
         index = self._table_view.currentIndex()
         self._table_model.insertRows(row=(index.row() + 1), data=[item])
@@ -81,6 +89,13 @@ class MetadataWidget(QWidget):
     @property
     def metadata_entries(self) -> Iterable[MetadataItem]:
         return *self._required_metadata.metadata_entries, *self._additional_metadata.metadata_entries
+    def unset_entries(self) -> list[MetadataItem]:
+        """Metadata that would be written with placeholder values."""
+        return find_unset_metadata(self.metadata_entries)
+    def focus_entry(self, item: MetadataItem):
+        """Move keyboard focus to the row for item, so the user can press F2 to edit it."""
+        if not self._required_metadata.focus_item(item) and not self._additional_metadata.focus_item(item):
+            self._required_metadata.setFocus()
     def _producer_item(self) -> Producer | None:
         return next((e for e in self._required_metadata.metadata_entries if isinstance(e, Producer)), None)
     def _restore_producer(self):
