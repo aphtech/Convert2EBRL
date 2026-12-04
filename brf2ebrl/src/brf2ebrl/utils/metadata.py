@@ -82,7 +82,7 @@ class Language(MetadataItem):
         super().__init__("Language", value, LANGUAGE)
 
 class BrailleSystem(MetadataItem):
-    def __init__(self, value: str="UEB"):
+    def __init__(self, value: str="ueb grade2"):
         super().__init__("Braille system",  value, BRAILLE_SYSTEM)
 
 class CompleteTranscription(AbstractBool):

@@ -90,3 +90,9 @@ def test_tactile_graphics_most_used_first():
 
 def test_tactile_graphics_svg():
     assert tactile_graphics({"g.svg": OpfFileEntry("image/svg+xml", False, tactile_graphic=True)}) == ["SVG"]
+
+
+def test_default_braille_system_is_registry_value():
+    # Proposed value from the eBraille Braille Codes Registry (draft, 17 October 2024).
+    values = package().xpath("//opf:meta[@property='a11y:brailleSystem']/text()", namespaces=NS)
+    assert values == ["ueb grade2"]
