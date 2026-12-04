@@ -78,7 +78,7 @@ class Creator(MetadataItem):
         super().__init__("Creator", value, CREATOR)
 
 class Language(MetadataItem):
-    def __init__(self, value: Any = "en-Brai"):
+    def __init__(self, value: Any = "en-Brai-US"):
         super().__init__("Language", value, LANGUAGE)
 
 class BrailleSystem(MetadataItem):

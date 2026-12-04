@@ -96,3 +96,7 @@ def test_default_braille_system_is_registry_value():
     # Proposed value from the eBraille Braille Codes Registry (draft, 17 October 2024).
     values = package().xpath("//opf:meta[@property='a11y:brailleSystem']/text()", namespaces=NS)
     assert values == ["ueb grade2"]
+
+
+def test_default_language_has_braille_script_and_region():
+    assert package().xpath("//dc:language/text()", namespaces=NS) == ["en-Brai-US"]
