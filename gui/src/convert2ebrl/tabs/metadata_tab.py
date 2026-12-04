@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QTableView, QAbstractItemVie
 from brf2ebrl.utils.metadata import MetadataItem, Creator, Title, Identifier, Language, BrailleSystem, DateCopyrighted, \
     PublicationDate, Producer, CellType, CompleteTranscription
 
+from convert2ebrl.metadata.metadata_delegate import MetadataItemDelegate
 from convert2ebrl.metadata.metadata_model import MetadataTableModel
 
 REQUIRED_METADATA_TYPES = (Identifier, Title, Creator, Producer, Language, BrailleSystem, CellType, CompleteTranscription, DateCopyrighted, PublicationDate)
@@ -29,6 +30,7 @@ class MetadataTableWidget(QGroupBox):
         self._table_view.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._table_view.setTabKeyNavigation(False)
         self._table_view.setModel(self._table_model)
+        self._table_view.setItemDelegate(MetadataItemDelegate(self._table_view))
         layout.addWidget(self._table_view)
         if editable:
             def create_add_metadata_action(metadata_name: str, metadata_factory: Callable[[], MetadataItem]) -> QAction:
