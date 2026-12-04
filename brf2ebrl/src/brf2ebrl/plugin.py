@@ -27,7 +27,8 @@ from brf2ebrl.utils import list_sub_paths
 from brf2ebrl.utils.back_translation import back_translate_page_number
 from brf2ebrl.utils.ebrl import create_navigation_html, PageRef, HeadingRef
 from brf2ebrl.utils.metadata import DEFAULT_METADATA, MetadataItem, ensure_default_metadata
-from brf2ebrl.utils.opf import PACKAGE, METADATA, MANIFEST, SPINE, ITEM, ITEMREF, META, FORMAT, DATE
+from brf2ebrl.utils.opf import PACKAGE, METADATA, MANIFEST, SPINE, ITEM, ITEMREF, META, FORMAT, DATE, \
+    OPF_NAMESPACE, DC_NAMESPACE
 
 _HEADING_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 # Extensions of a print HTML file, which a plugin may accept in place of the BRFs.
@@ -139,6 +140,10 @@ def _create_opf_str(file_entries: dict[str, OpfFileEntry],
               in files_list]),
         SPINE(*[ITEMREF({"idref": i}) for i, _, _, s, _ in files_list if s])
     )
+    # The package's unique-identifier attribute must reference the id of a dc:identifier element.
+    identifier = opf.find(f"{{{OPF_NAMESPACE}}}metadata/{{{DC_NAMESPACE}}}identifier")
+    if identifier is not None:
+        identifier.set("id", "bookid")
     return etree.tostring(opf, xml_declaration=True, pretty_print=True, encoding="UTF-8")
 
 

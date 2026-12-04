@@ -1,0 +1,50 @@
+#  Copyright (c) 2026. American Printing House for the Blind.
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+import datetime
+
+from lxml import etree
+
+from brf2ebrl.plugin import _create_opf_str
+from brf2ebrl.utils.metadata import DateCopyrighted, DateTranscribed, Identifier, Title
+from brf2ebrl.utils.opf import OPF_NAMESPACE, DC_NAMESPACE
+
+NS = {"opf": OPF_NAMESPACE, "dc": DC_NAMESPACE}
+
+
+def meta_text(opf, prop: str) -> list[str]:
+    return opf.xpath(f"/opf:package/opf:metadata/opf:meta[@property='{prop}']/text()", namespaces=NS)
+
+
+def test_date_defaults_are_today():
+    today = datetime.date.today().isoformat()
+    assert DateTranscribed().to_xml().text == today
+    assert DateCopyrighted().to_xml().text == today
+
+
+def test_date_formats():
+    assert DateTranscribed(datetime.date(2024, 5, 6)).to_xml().text == "2024-05-06"
+    assert DateTranscribed(datetime.datetime(2024, 5, 6, 13, 45)).to_xml().text == "2024-05-06"
+    assert DateCopyrighted("2009").to_xml().text == "2009"
+
+
+def test_opf_default_dates_are_valid():
+    opf = etree.fromstring(_create_opf_str({}))
+    today = datetime.date.today().isoformat()
+    assert meta_text(opf, "a11y:dateTranscribed") == [today]
+    assert meta_text(opf, "dcterms:dateCopyrighted") == [today]
+
+
+def test_unique_identifier_references_dc_identifier():
+    opf = etree.fromstring(_create_opf_str({}, [Identifier("urn:uuid:1234"), Title("Book")]))
+    unique_id = opf.get("unique-identifier")
+    identifiers = opf.xpath(f"/opf:package/opf:metadata/dc:identifier[@id='{unique_id}']/text()", namespaces=NS)
+    assert identifiers == ["urn:uuid:1234"]
+
+
+def test_unique_identifier_with_default_metadata():
+    opf = etree.fromstring(_create_opf_str({}))
+    unique_id = opf.get("unique-identifier")
+    assert len(opf.xpath(f"//dc:identifier[@id='{unique_id}']", namespaces=NS)) == 1

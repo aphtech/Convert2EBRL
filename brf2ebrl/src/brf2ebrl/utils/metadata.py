@@ -54,17 +54,19 @@ class AbstractDate(MetadataItem):
         super().__init__(name, value if value else datetime.date.today(), lambda x: to_xml_func(self.value_to_str(x)))
     def value_to_str(self, value: Any) -> str:
         match value:
-            case datetime.date:
+            case datetime.datetime():
+                return value.date().isoformat()
+            case datetime.date():
                 return value.isoformat()
             case _:
                 return str(value)
 
 class DateCopyrighted(AbstractDate):
-    def __init__(self, value: Any=datetime.datetime.fromtimestamp(0)):
+    def __init__(self, value: Any=None):
         super().__init__("Copyrighted", value, DATE_COPYRIGHTED)
 
 class DateTranscribed(AbstractDate):
-    def __init__(self, value: Any=datetime.datetime.fromtimestamp(0)):
+    def __init__(self, value: Any=None):
         super().__init__("Transcribed", value, DATE_TRANSCRIBED)
 
 class Creator(MetadataItem):
