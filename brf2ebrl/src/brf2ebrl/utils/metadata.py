@@ -49,21 +49,32 @@ class AbstractBool(MetadataItem):
             case _:
                 return str(value)
 
+def date_value_to_str(value: Any) -> str:
+    """Format a date value as YYYY-MM-DD; other values (e.g. a year string) are passed through str()."""
+    match value:
+        case datetime.datetime():
+            return value.date().isoformat()
+        case datetime.date():
+            return value.isoformat()
+        case _:
+            return str(value)
+
 class AbstractDate(MetadataItem):
     def __init__(self, name: str, value: Any, to_xml_func: Callable[[Any], Element]):
         super().__init__(name, value if value else datetime.date.today(), lambda x: to_xml_func(self.value_to_str(x)))
     def value_to_str(self, value: Any) -> str:
-        match value:
-            case datetime.datetime():
-                return value.date().isoformat()
-            case datetime.date():
-                return value.isoformat()
-            case _:
-                return str(value)
+        return date_value_to_str(value)
 
-class DateCopyrighted(AbstractDate):
+class DateCopyrighted(MetadataItem):
+    """dcterms:dateCopyrighted of the source: YYYY, YYYY-MM or YYYY-MM-DD.
+
+    Starts unset (None) because there is no sensible default. dcterms:dateCopyrighted is
+    required, so an unset value is written as today's date to keep the package valid; callers
+    should ask the user to fill it in first.
+    """
     def __init__(self, value: Any=None):
-        super().__init__("Copyrighted", value, DATE_COPYRIGHTED)
+        super().__init__("Copyrighted", value or None,
+                         lambda x: DATE_COPYRIGHTED(date_value_to_str(x if x else datetime.date.today())))
 
 class PublicationDate(AbstractDate):
     """Publication date of the eBraille publication itself (dc:date), not of the print source.

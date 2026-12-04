@@ -5,6 +5,7 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import datetime
 
+import pytest
 from lxml import etree
 
 from brf2ebrl.plugin import _create_opf_str
@@ -28,6 +29,15 @@ def test_date_formats():
     assert PublicationDate(datetime.date(2024, 5, 6)).to_xml().text == "2024-05-06"
     assert PublicationDate(datetime.datetime(2024, 5, 6, 13, 45)).to_xml().text == "2024-05-06"
     assert DateCopyrighted("2009").to_xml().text == "2009"
+    assert DateCopyrighted(datetime.date(2009, 3, 4)).to_xml().text == "2009-03-04"
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_copyright_date_starts_unset(value):
+    item = DateCopyrighted(value)
+    assert item.value is None
+    # Still written as a valid date, as the property is required.
+    assert item.to_xml().text == datetime.date.today().isoformat()
 
 
 def test_opf_default_dates_are_valid():

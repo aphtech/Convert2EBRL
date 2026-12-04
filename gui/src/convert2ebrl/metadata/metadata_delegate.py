@@ -9,7 +9,8 @@ from PySide6.QtCore import QRegularExpression, Qt, QModelIndex
 from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import QStyledItemDelegate, QComboBox, QLineEdit, QWidget
 
-from brf2ebrl.utils.metadata import CellType, BrailleSystem, Language, MetadataItem
+from brf2ebrl.utils.metadata import CellType, BrailleSystem, Language, MetadataItem, DateCopyrighted, \
+    date_value_to_str
 
 # a11y:brailleCellType allowed values (eBraille 1.0, section 5.3.3).
 CELL_TYPE_CHOICES = ("6", "8", "6, 8", "8, 6")
@@ -20,6 +21,8 @@ BRAILLE_SYSTEM_CHOICES = (
 )
 # dc:language must be a language tag that includes the Brai script subtag, e.g. en-Brai-US.
 LANGUAGE_PATTERN = QRegularExpression(r"^[A-Za-z]{2,3}-Brai(-[A-Za-z0-9]{1,8})*$")
+# dcterms:dateCopyrighted must be YYYY-MM-DD, YYYY-MM or YYYY.
+COPYRIGHT_DATE_PATTERN = QRegularExpression(r"^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$")
 
 
 class MetadataItemDelegate(QStyledItemDelegate):
@@ -52,9 +55,19 @@ class MetadataItemDelegate(QStyledItemDelegate):
                 editor.setAccessibleName("Language")
                 editor.setAccessibleDescription("A language tag including Brai, for example en-Brai-US.")
                 return editor
+            case DateCopyrighted():
+                editor = QLineEdit(parent)
+                editor.setValidator(QRegularExpressionValidator(COPYRIGHT_DATE_PATTERN, editor))
+                editor.setPlaceholderText("YYYY")
+                editor.setAccessibleName("Copyright date")
+                editor.setAccessibleDescription("The year, or YYYY-MM, or YYYY-MM-DD.")
+                return editor
         return super().createEditor(parent, option, index)
 
     def setEditorData(self, editor: QWidget, index: QModelIndex):
+        if isinstance(item := self._item(index), DateCopyrighted) and isinstance(editor, QLineEdit):
+            editor.setText(date_value_to_str(item.value) if item.value else "")
+            return
         if isinstance(editor, QComboBox):
             value = str(index.data(Qt.ItemDataRole.EditRole) or "")
             if editor.isEditable():
@@ -70,6 +83,8 @@ class MetadataItemDelegate(QStyledItemDelegate):
             if text:
                 model.setData(index, text)
             return
-        if isinstance(editor, QLineEdit) and editor.validator() is not None and not editor.hasAcceptableInput():
-            return  # Keep the previous, valid value.
+        if isinstance(editor, QLineEdit) and editor.validator() is not None:
+            if editor.hasAcceptableInput():
+                model.setData(index, editor.text())
+            return  # Otherwise keep the previous, valid value.
         super().setModelData(editor, model, index)

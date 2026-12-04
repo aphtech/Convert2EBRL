@@ -7,7 +7,7 @@
 import pytest
 from PySide6.QtWidgets import QComboBox, QLineEdit, QStyleOptionViewItem, QWidget
 
-from brf2ebrl.utils.metadata import CellType, BrailleSystem, Language, Title
+from brf2ebrl.utils.metadata import CellType, BrailleSystem, Language, Title, DateCopyrighted
 from convert2ebrl.metadata.metadata_delegate import MetadataItemDelegate, CELL_TYPE_CHOICES
 from convert2ebrl.metadata.metadata_model import MetadataTableModel
 
@@ -65,3 +65,23 @@ def test_other_items_use_default_editor(setup):
     model, delegate, index, editor = edit(setup, 3)
     assert not isinstance(editor, QComboBox)
     assert not (isinstance(editor, QLineEdit) and editor.validator() is not None)
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("2009", "2009"),
+    ("2009-03", "2009-03"),
+    ("2009-03-04", "2009-03-04"),
+    ("March 2009", None),   # rejected: stays unset
+    ("2009-13", None),
+])
+def test_copyright_date_editor(app, text, expected):
+    model = MetadataTableModel([DateCopyrighted()])
+    delegate = MetadataItemDelegate()
+    index = model.index(0, 0)
+    parent = QWidget()  # keep a reference: the editor is deleted with its parent
+    editor = delegate.createEditor(parent, QStyleOptionViewItem(), index)
+    delegate.setEditorData(editor, index)
+    assert isinstance(editor, QLineEdit) and editor.text() == ""
+    editor.setText(text)
+    delegate.setModelData(editor, model, index)
+    assert model.metadata_entries[0].value == expected
