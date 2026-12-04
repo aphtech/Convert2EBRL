@@ -6,7 +6,7 @@
 # You should have received a copy of the GNU General Public License along with Convert2EBRL. If not, see <https://www.gnu.org/licenses/>.
 from collections.abc import Iterable, Callable
 
-from PySide6.QtCore import QObject, Slot
+from PySide6.QtCore import QObject, Slot, QSettings
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QTableView, QAbstractItemView, QGroupBox, QHBoxLayout, QPushButton, \
     QMenu
@@ -15,6 +15,7 @@ from brf2ebrl.utils.metadata import MetadataItem, Creator, Title, Identifier, La
 
 from convert2ebrl.metadata.metadata_delegate import MetadataItemDelegate
 from convert2ebrl.metadata.metadata_model import MetadataTableModel
+from convert2ebrl.settings.keys import METADATA_PRODUCER as METADATA_PRODUCER_KEY
 
 REQUIRED_METADATA_TYPES = (Identifier, Title, Creator, Producer, Language, BrailleSystem, CellType, CompleteTranscription, DateCopyrighted, PublicationDate)
 ADDITIONAL_METADATA_TYPES = {Title().name: Title, Creator().name: Creator, Producer().name: Producer, Language().name: Language, BrailleSystem().name: BrailleSystem}
@@ -51,6 +52,9 @@ class MetadataTableWidget(QGroupBox):
     @property
     def metadata_entries(self) -> Iterable[MetadataItem]:
         return self._table_model.metadata_entries
+    @property
+    def model(self) -> MetadataTableModel:
+        return self._table_model
     def add_metadata_item(self, item: MetadataItem):
         index = self._table_view.currentIndex()
         self._table_model.insertRows(row=(index.row() + 1), data=[item])
@@ -64,13 +68,28 @@ class MetadataTableWidget(QGroupBox):
 
 
 class MetadataWidget(QWidget):
-    def __init__(self, parent: QObject | None = None):
+    def __init__(self, parent: QObject | None = None, settings: QSettings | None = None):
         super().__init__(parent)
+        self._settings = settings if settings is not None else QSettings()
         layout = QVBoxLayout(self)
         self._required_metadata = MetadataTableWidget("Required metadata", metadata_entries=[x() for x in REQUIRED_METADATA_TYPES], editable=False)
         layout.addWidget(self._required_metadata)
         self._additional_metadata = MetadataTableWidget("Additional metadata", metadata_entries=(), editable=True)
         layout.addWidget(self._additional_metadata)
+        self._restore_producer()
+        self._required_metadata.model.dataChanged.connect(self._remember_producer)
     @property
     def metadata_entries(self) -> Iterable[MetadataItem]:
         return *self._required_metadata.metadata_entries, *self._additional_metadata.metadata_entries
+    def _producer_item(self) -> Producer | None:
+        return next((e for e in self._required_metadata.metadata_entries if isinstance(e, Producer)), None)
+    def _restore_producer(self):
+        """Fill in the producer used last time, so it only has to be typed once."""
+        remembered = self._settings.value(METADATA_PRODUCER_KEY, "")
+        if remembered and (producer := self._producer_item()) is not None:
+            producer.value = str(remembered)
+    @Slot()
+    def _remember_producer(self):
+        producer = self._producer_item()
+        if producer is not None and (value := str(producer.value).strip()) and value != "-":
+            self._settings.setValue(METADATA_PRODUCER_KEY, value)
