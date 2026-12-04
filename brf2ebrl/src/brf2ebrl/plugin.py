@@ -10,7 +10,7 @@ from abc import abstractmethod, ABC
 from collections import Counter, deque
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, datetime, UTC
+from datetime import datetime, UTC
 from importlib import resources
 from importlib.metadata import entry_points
 from mimetypes import MimeTypes
@@ -26,8 +26,8 @@ from brf2ebrl.parser import Parser
 from brf2ebrl.utils import list_sub_paths
 from brf2ebrl.utils.back_translation import back_translate_page_number
 from brf2ebrl.utils.ebrl import create_navigation_html, PageRef, HeadingRef
-from brf2ebrl.utils.metadata import DEFAULT_METADATA, MetadataItem, ensure_default_metadata
-from brf2ebrl.utils.opf import PACKAGE, METADATA, MANIFEST, SPINE, ITEM, ITEMREF, META, FORMAT, DATE, \
+from brf2ebrl.utils.metadata import MetadataItem, ensure_default_metadata
+from brf2ebrl.utils.opf import PACKAGE, METADATA, MANIFEST, SPINE, ITEM, ITEMREF, META, FORMAT, \
     OPF_NAMESPACE, DC_NAMESPACE
 
 _HEADING_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6")
@@ -134,7 +134,7 @@ def _tactile_graphics_value(file_entries: dict[str, OpfFileEntry]) -> str:
 
 
 def _create_opf_str(file_entries: dict[str, OpfFileEntry],
-                    metadata_entries: Iterable[MetadataItem] = DEFAULT_METADATA) -> bytes:
+                    metadata_entries: Iterable[MetadataItem] = ()) -> bytes:
     files_list = [(f"file{i}", n, d.media_type, d.in_spine, d.is_nav_document) for i, (n, (d)) in
                   enumerate(file_entries.items())]
     opf = PACKAGE(
@@ -142,7 +142,6 @@ def _create_opf_str(file_entries: dict[str, OpfFileEntry],
         METADATA(
             # Auto generated metadata
             FORMAT(EBRAILLE_FORMAT),
-            DATE(date.today().isoformat()),
             META({"property": "dcterms:modified"}, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")),
             META({"property": "a11y:tactileGraphics"}, _tactile_graphics_value(file_entries)),
             # User defined metadata
@@ -161,7 +160,7 @@ def _create_opf_str(file_entries: dict[str, OpfFileEntry],
 
 
 class EBrlZippedBundler(Bundler):
-    def __init__(self, name: str, metadata_entries: Iterable[MetadataItem] = DEFAULT_METADATA, *args, **kwargs):
+    def __init__(self, name: str, metadata_entries: Iterable[MetadataItem] = (), *args, **kwargs):
         self._files: dict[str, OpfFileEntry] = {}
         self.metadata_entries = metadata_entries
         self._zipfile = ZipFile(name, 'w', compression=ZIP_DEFLATED)

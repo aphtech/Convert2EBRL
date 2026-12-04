@@ -11,7 +11,7 @@ from uuid import uuid4
 from lxml.etree import Element
 
 from brf2ebrl.utils.opf import TITLE, IDENTIFIER, CREATOR, LANGUAGE, BRAILLE_SYSTEM, A11Y_PRODUCER, \
-    DATE_TRANSCRIBED, DATE_COPYRIGHTED, CELL_TYPE, COMPLETE_TRANSCRIPTION
+    DATE, DATE_COPYRIGHTED, CELL_TYPE, COMPLETE_TRANSCRIPTION
 
 
 class MetadataItem:
@@ -65,9 +65,13 @@ class DateCopyrighted(AbstractDate):
     def __init__(self, value: Any=None):
         super().__init__("Copyrighted", value, DATE_COPYRIGHTED)
 
-class DateTranscribed(AbstractDate):
+class PublicationDate(AbstractDate):
+    """Publication date of the eBraille publication itself (dc:date), not of the print source.
+
+    eBraille 1.0 removed a11y:dateTranscribed (25-Feb-2025) as it was not distinct from dc:date.
+    """
     def __init__(self, value: Any=None):
-        super().__init__("Transcribed", value, DATE_TRANSCRIBED)
+        super().__init__("Publication date", value, DATE)
 
 class Creator(MetadataItem):
     def __init__(self, value: Any="-"):
@@ -98,7 +102,7 @@ DEFAULT_METADATA = [
     Language(),
     Title(),
     DateCopyrighted(),
-    DateTranscribed(),
+    PublicationDate(),
     BrailleSystem(),
     CellType(),
     CompleteTranscription(),
@@ -106,4 +110,10 @@ DEFAULT_METADATA = [
 ]
 
 def ensure_default_metadata(data: Iterable[MetadataItem]) -> Iterable[MetadataItem]:
-    return list(data) + [d for d in DEFAULT_METADATA if not any(isinstance(v, type(d)) for v in data)]
+    """Add a fresh default item for every default type missing from data.
+
+    Fresh instances are made so each publication gets its own identifier and today's date,
+    rather than values fixed when this module was imported.
+    """
+    data = list(data)
+    return data + [type(d)() for d in DEFAULT_METADATA if not any(isinstance(v, type(d)) for v in data)]

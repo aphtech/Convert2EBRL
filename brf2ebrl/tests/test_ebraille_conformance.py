@@ -25,7 +25,7 @@ REQUIRED = {
     "dc:title": ("dc:title", 1, None, bool),
     "dc:language": ("dc:language", 1, None, lambda v: "-Brai" in v),
     "dc:creator": ("dc:creator", 1, None, bool),
-    "dc:date": ("dc:date", 1, 1, bool),
+    "dc:date": ("dc:date", 1, 1, ISO_DATE.match),
     "dcterms:dateCopyrighted": ("opf:meta[@property='dcterms:dateCopyrighted']", 1, 1, ISO_DATE.match),
     "dcterms:modified": ("opf:meta[@property='dcterms:modified']", 1, 1,
                          re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$").match),
@@ -38,7 +38,7 @@ REQUIRED = {
     "a11y:tactileGraphics": ("opf:meta[@property='a11y:tactileGraphics']", 1, 1,
                              re.compile(r"^(none|(JPG|PNG|SVG|PDF)(, (JPG|PNG|SVG|PDF))*)$").match),
 }
-REMOVED_PROPERTIES = ("a11y:cellType", "a11y:graphicType")
+REMOVED_PROPERTIES = ("a11y:cellType", "a11y:graphicType", "a11y:dateTranscribed")
 
 
 def package(file_entries=None):
