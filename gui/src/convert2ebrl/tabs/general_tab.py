@@ -122,9 +122,12 @@ class ConversionGeneralSettingsWidget(QWidget):
             return [input_dir]
         else:
             # A converter such as NFB can also take the issue's print HTML on its own, in place of the BRFs.
+            # Both are listed together, so the HTML can be picked without changing the file type;
+            # check_input_files refuses HTML mixed with BRFs when converting.
             file_filter = "Braille Ready Files (*.brf)"
             if self._selected_plugin_accepts_print_html():
-                file_filter += ";;Print HTML (*.htm *.html)"
+                file_filter = ("Braille Ready Files or Print HTML (*.brf *.htm *.html);;"
+                               + file_filter + ";;Print HTML (*.htm *.html)")
             input_files = QFileDialog.getOpenFileNames(
                 parent=x, dir=default_dir, filter=file_filter
             )[0]
