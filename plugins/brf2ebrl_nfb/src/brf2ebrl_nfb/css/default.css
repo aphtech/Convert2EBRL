@@ -37,6 +37,7 @@
    p.quote-indent       7-5 (eg. a plaque read out in a transcript)
    li > p.note          7-5 inside a 1-5 list item
    ul.steps             numbered steps, 1-5, with 3-5 substeps and 7-5 notes
+   blockquote ul > li   3-5 (a list inside quoted material)
 
    Sets of blocks the BRF sets off with blank lines are wrapped in an element
    saying what the set is; the rules at the end of this file space them:
@@ -107,7 +108,9 @@ h3 + h3 {
 }
 
 /* "Special symbols used in this volume" (the heading just before the
-   symbols list and the contents): centered, blank line after */
+   symbols list and the contents): centered, blank line after. The print
+   HTML conversion makes it an h1, the BRF conversion an h2. */
+h1:has(+ ul + nav.toc),
 h2:has(+ ul + nav.toc) {
   text-align: center;
   text-wrap: balance;
@@ -151,6 +154,12 @@ h3 + p.byline {
 p.caption {
   margin: 0 0 0 4ch;
   text-indent: 2ch;
+}
+
+/* Long web and email addresses wrap at their <wbr/> break points, or
+   anywhere rather than run past the end of the line */
+a {
+  overflow-wrap: anywhere;
 }
 
 /* --------------------------------------------------------------------------
@@ -201,6 +210,7 @@ h3 + ul, h3 + ol {
 }
 
 /* ...except after the centered "Special symbols" heading */
+h1:has(+ ul + nav.toc) + ul,
 h2:has(+ ul + nav.toc) + ul {
   margin-top: 1rem;
 }
@@ -338,6 +348,14 @@ p.quote-block {
 p.quote-indent {
   margin: 0 0 0 4ch;
   text-indent: 2ch;
+}
+
+/* A list inside quoted material, 3-5 */
+blockquote ul > li,
+blockquote ol > li {
+  margin-left: 2ch;
+  padding-left: 2ch;
+  text-indent: -2ch;
 }
 
 /* A note inside a list item, 7-5. The item's text starts in cell 1 and

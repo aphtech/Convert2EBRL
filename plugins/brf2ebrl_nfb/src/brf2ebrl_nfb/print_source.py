@@ -9,6 +9,7 @@ The braille is always the source of the text. The print only refines what the br
 show: exact link addresses, readable article ids and the level of section headings. Every use
 is a fuzzy match on one item; anything that does not match well keeps the braille-only result."""
 import difflib
+import email
 import logging
 import os
 import re
@@ -58,14 +59,51 @@ def find_print_html(brf_path: str) -> str | None:
     return None
 
 
-def _decode(data: bytes) -> str:
+def _mhtml_html_part(data: bytes) -> tuple[bytes, str | None] | None:
+    """The HTML and its charset from a web archive (MHTML, "Save as single file"), else None.
+
+    Such a file may be named .html, but its HTML is a MIME part, usually quoted-printable."""
+    head = data[:4096].lstrip()
+    if head.startswith(b"<") or not re.search(rb"^Content-Type:\s*multipart/", head, re.I | re.M):
+        return None
+    message = email.message_from_bytes(data)
+    for part in message.walk():
+        if part.get_content_type() == "text/html":
+            payload = part.get_payload(decode=True)
+            if isinstance(payload, bytes):
+                return payload, part.get_content_charset()
+    return None
+
+
+def decode_print_html(data: bytes) -> str:
+    """The text of a print HTML file however it was saved.
+
+    The NFB pages declare windows-1252, but browsers save them either in that encoding, as UTF-8
+    still declaring windows-1252, or as a web archive. UTF-8 is tried first: windows-1252 text with
+    any character outside ASCII is almost never valid UTF-8, whereas reading UTF-8 as windows-1252
+    never fails and garbles every such character ("’" as "â€™")."""
+    declared_charset = None
+    if (part := _mhtml_html_part(data)) is not None:
+        data, declared_charset = part
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data[3:].decode("utf-8", errors="replace")
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
     declared = _CHARSET_RE.search(data[:4096])
-    for encoding in ([declared.group(1).decode("ascii")] if declared else []) + ["utf-8", "cp1252"]:
+    encodings = ["utf-8"]
+    for charset in (declared_charset, declared.group(1).decode("ascii") if declared else None):
+        if charset and charset.lower() not in encodings:
+            encodings.append(charset.lower())
+    for encoding in encodings + ["cp1252"]:
         try:
             return data.decode(encoding)
         except (LookupError, UnicodeDecodeError):
             continue
-    return data.decode("cp1252", errors="replace")
+    # The five bytes windows-1252 leaves undefined are read as Latin-1, so nothing is lost.
+    return "".join(data[i:i + 1].decode("cp1252", errors="ignore") or data[i:i + 1].decode("latin-1")
+                   for i in range(len(data)))
+
+
 
 
 def normalise(text: str) -> str:
@@ -84,7 +122,7 @@ def slug(text: str) -> str:
 def load_print_issue(path: str) -> PrintIssue | None:
     try:
         with open(path, "rb") as f:
-            root = lxml.html.document_fromstring(_decode(f.read()))
+            root = lxml.html.document_fromstring(decode_print_html(f.read()))
     except (OSError, ValueError) as e:
         logging.warning("Could not read print file %s: %s", path, e)
         return None

@@ -100,14 +100,20 @@ def _classes(root, tag="p"):
 def test_title_page_groups_lines_and_drops_rules_and_page_links(tmp_path):
     _, root = _convert(tmp_path)
     groups = [[_text(p) for p in g.iter("p")] for g in root.find_class("fm-group")]
+    # The masthead title is the document's title heading, in the first group.
+    title = root.find_class("fm-group")[0].find("h1")
+    assert (title.get("id"), _text(title)) == ("title", ueb("BRAILLE MONITOR"))
     assert groups == [
-        [ueb("BRAILLE MONITOR")],
-        [ueb("Vol. 69, No. 9"), ueb("October 2026")],
+        [],
+        [ueb("Vol. 69, No. 9,"), ueb("October 2026")],
         [ueb("Chris Danielsen, Editor")],  # Emphasis is not kept on the title page.
-        [ueb("Mark Riccobono, President"), ueb("Email: communications@nfb.org")],
+        [ueb("Mark Riccobono, President")],
+        [ueb("Email: communications@nfb.org")],  # Contact lines are a group of their own.
     ]
     assert all(p.get("class") == "titlepage" for g in root.find_class("fm-group") for p in g.iter("p"))
-    assert root.find_class("fm-group")[3].find(".//a").get("href") == "mailto:communications@nfb.org"
+    assert root.find_class("fm-group")[4].find(".//a").get("href") == "mailto:communications@nfb.org"
+    # The contents do not repeat the volume and date of the title page.
+    assert ueb("Vol. 69, No. 9") not in _text(root.find(".//nav"))
 
 
 def test_contents_link_each_entry_to_its_article(tmp_path):
@@ -131,7 +137,9 @@ def test_articles_are_separated_like_the_brf(tmp_path):
     body = [(e.tag, e.get("class")) for e in root.find("body")]
     titles = [i for i, item in enumerate(body) if item == ("h1", "article-title")]
     # No separator before the first article after the contents; one before each of the others.
-    assert body[titles[0] - 1] == ("p", "centered")
+    assert body[titles[0] - 1] == ("nav", "toc")
+    # The copyright line under the contents is left out, as the masthead has the copyright.
+    assert ueb("Copyright 2026") not in _text(root.find("body"))
     assert all(body[i - 1] == ("p", "separator") for i in titles[1:])
     assert _text(root.find_class("separator")[0]) == SEPARATOR
     assert [_text(p) for p in root.find_class("byline")] == [ueb("by Chris Danielsen"), ueb("by Lia Stone"),
@@ -185,8 +193,9 @@ def test_transcript_turns(tmp_path):
 def test_editors_note_and_letter(tmp_path):
     _, root = _convert(tmp_path)
     note = root.find_class("left-justified")[0]
-    # A wholly bold editor's note is set at the margin with the bold passage indicator.
-    assert note.find("strong") is not None and _text(note).startswith("⠘⠶" + ueb("From the Editor:"))
+    # A wholly bold editor's note is set at the margin with the bold passage indicator, which is not
+    # also marked up as <strong>.
+    assert note.find("strong") is None and _text(note).startswith("⠘⠶" + ueb("From the Editor:"))
     letter = root.find_class("letter")[0]
     assert [(e.tag, e.get("class")) for e in letter] == [
         ("p", "left-justified"), ("div", "address"), ("p", "salutation"), ("p", None), ("p", "closing"),
