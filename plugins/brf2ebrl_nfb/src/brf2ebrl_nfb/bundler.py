@@ -32,6 +32,18 @@ _DEFAULT_CSS = "ebraille/css/default.css"
 _UTF8_HTML_PARSER = lxml.html.HTMLParser(encoding="utf-8")
 
 
+_NAVIGATION_DOCUMENT = "index.html"
+_EMPTY_PAGE_LIST_RE = re.compile(r'\s*<nav [^>]*epub:type="page-list"[^>]*>(?:(?!</nav>).)*?<ol\s*/>\s*</nav>', re.S)
+_ENGLISH_LANG_RE = re.compile(r'\b((?:xml:)?lang)="en"')
+# The language of the braille, for the content and navigation documents.
+BRAILLE_LANGUAGE = "en-Brai-US"
+
+
+def _fix_navigation(data: str) -> str:
+    """The navigation document in the braille language, without a page list when there are no pages."""
+    return _EMPTY_PAGE_LIST_RE.sub("", _ENGLISH_LANG_RE.sub(rf'\1="{BRAILLE_LANGUAGE}"', data, count=2))
+
+
 @dataclass(frozen=True)
 class _Article:
     volume: int
@@ -109,6 +121,13 @@ class NfbZippedBundler(EBrlZippedBundler):
         if Path(name).as_posix() == _DEFAULT_CSS:
             path = resources.files("brf2ebrl_nfb").joinpath("css", "default.css")
         super().write_file(name, path, add_to_spine, *args, **kwargs)
+
+    def write_str(self, name: str, data: AnyStr, add_to_spine: bool, *args, **kwargs):
+        if Path(name).as_posix() == _NAVIGATION_DOCUMENT:
+            # The contents are not read again after the issue, and the braille has no print pages.
+            add_to_spine = False
+            data = _fix_navigation(data.decode("utf-8") if isinstance(data, bytes) else data)
+        super().write_str(name, data, add_to_spine, *args, **kwargs)
 
     def write_volume(self, name: str, data: AnyStr):
         self._volumes.append((name, data.decode("utf-8") if isinstance(data, bytes) else data))

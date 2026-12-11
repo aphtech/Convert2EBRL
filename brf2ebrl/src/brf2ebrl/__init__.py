@@ -11,7 +11,7 @@ from typing import Iterable, Callable
 
 from brf2ebrl.common import PageLayout
 from brf2ebrl.parser import detector_parser, parse, ParserContext, ParserException, Parser
-from brf2ebrl.plugin import Plugin, EBrlZippedBundler
+from brf2ebrl.plugin import Plugin, EBrlZippedBundler, is_print_html
 
 def convert(selected_plugin: Plugin, input_brf_list: Iterable[str], output_ebrf: str,
             progress_callback: Callable[[int, float], None] = lambda x,y: None, parser_passes: int|None =None, parser_context: ParserContext = ParserContext()):
@@ -55,7 +55,11 @@ def convert_brf2ebrl(input_brf: str, output_ebrf: str, brf_parser: Iterable[Pars
 def convert_brf2ebrl_str(input_brf: str, brf_parser: Iterable[Parser],
                          progress_callback: Callable[[int], None] = lambda x: None,
                          parser_context: ParserContext = ParserContext()) -> str:
-    with open(input_brf, "r", encoding="utf-8") as in_file:
+    # A print HTML file may be in any encoding (often windows-1252, or a web archive), which only the
+    # plugin can work out. Its bytes outside UTF-8 are kept as surrogates, so the plugin can get the
+    # file's exact bytes back with text.encode("utf-8", "surrogateescape").
+    errors, newline = ("surrogateescape", "") if is_print_html(input_brf) else ("strict", None)
+    with open(input_brf, "r", encoding="utf-8", errors=errors, newline=newline) as in_file:
         brf = in_file.read()
         return parse(
             brf,

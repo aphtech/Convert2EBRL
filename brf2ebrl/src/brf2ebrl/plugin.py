@@ -34,6 +34,10 @@ _HEADING_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 PRINT_HTML_EXTENSIONS = (".htm", ".html")
 
 
+def _local_name(element) -> str | None:
+    return etree.QName(element).localname if isinstance(element.tag, str) else None
+
+
 def is_print_html(path: str) -> bool:
     return os.path.splitext(path)[1].lower() in PRINT_HTML_EXTENSIONS
 
@@ -162,14 +166,17 @@ class EBrlZippedBundler(Bundler):
             with self._zipfile.open(vol_name) as f:
                 root = lxml.html.parse(f, parser=lxml.html.xhtml_parser).getroot()
                 if detected_title is None:
-                    detected_title = next((x.text_content for x in root.body.iter(tag=["li", *_HEADING_TAGS, "p"])), "")
+                    detected_title = next((x.text_content for x in root.body.iter()
+                                           if _local_name(x) in ("li", *_HEADING_TAGS, "p")), "")
                 for element in root.iter():
-                    if element.tag in _HEADING_TAGS:
+                    # A volume may be in the XHTML namespace, so compare the element's local name.
+                    tag = _local_name(element)
+                    if tag in _HEADING_TAGS:
                         heading_id = element.get("id")
                         headings.append(
                             HeadingRef(href=f"{vol_name}#{heading_id}", heading_braille=element.text_content, level=(
-                                    _HEADING_TAGS.index(element.tag) + 1)))
-                    elif element.tag == "span" and element.get("role") == "doc-pagebreak":
+                                    _HEADING_TAGS.index(tag) + 1)))
+                    elif tag == "span" and element.get("role") == "doc-pagebreak":
                         page_id = element.get("id")
                         page_num_braille = element.text_content()
                         page_refs.append(
