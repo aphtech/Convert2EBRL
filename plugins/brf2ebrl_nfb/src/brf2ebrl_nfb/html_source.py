@@ -23,6 +23,7 @@ import re
 import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
+from importlib import resources
 
 import louis
 import lxml.html
@@ -31,10 +32,12 @@ from louis.bundled import table_path
 from brf2ebrl.common.detectors import xhtml_fixup_detector
 from brf2ebrl.common.emphasis_detectors import fix_em_strong_xml
 from brf2ebrl.parser import Parser, ParserContext, NotifyLevel
+from brf2ebrl.utils.metadata import Creator, DateCopyrighted, MetadataItem, Title
 from brf2ebrl_nfb.bundler import BRAILLE_LANGUAGE
 from brf2ebrl_nfb.print_source import normalise, slug, decode_print_html
 
-_TABLES = [table_path("unicode.dis"), table_path("en-ueb-g2.ctb")]
+_DATA = resources.files("brf2ebrl_nfb").joinpath("data")
+_TABLES = [table_path("unicode.dis"), table_path("en-ueb-g2.ctb"), str(_DATA.joinpath("nfb-names.ctb"))]
 _ITALIC = louis.italic
 _BOLD = louis.bold
 # The same separator line the BRF has between articles (a centered "333333333333).
@@ -57,7 +60,8 @@ _SPACE_RE = re.compile(r"[\s  -   　]+")
 # Gaps of three or more spaces split a title page line ("Vol. 69, No. 9        October 2026").
 _TITLEPAGE_GAP_RE = re.compile(r"(?:[  ]){3,}")
 _URL_RE = re.compile(r"(?:https?://|www\.)[^\s<>\"]*[^\s<>\".,;:!?)\]'’”]", re.I)
-_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.I)
+# Not "@name@domain", a social media handle.
+_EMAIL_RE = re.compile(r"(?<![@\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.I)
 _DATE_RE = re.compile(r"^(?:January|February|March|April|May|June|July|August|September|October|November|"
                       r"December)\s+\d{1,2},\s*\d{4}\.?$")
 _SALUTATION_RE = re.compile(r"^(?:Dear\b.{1,80}[:,]|To Whom It May Concern[:,]?)$", re.I)
@@ -82,7 +86,9 @@ _BRAILLE_LINE = 40
 _CONTACT_RE = re.compile(r"^(?:Phone|Telephone|Tel|Fax|E-?mail|On the Web|Web ?site|Web)\b", re.I)
 _SUB_ITEM_RE = re.compile(r"^(?:[A-Za-z]|\d{1,2}|[ivx]{1,4})[.)]\s")
 _NOT_SPEAKERS = {"from the editor", "editors note", "note", "editor", "update", "source", "re", "subject"}
-_APOSTROPHE_RE = re.compile(r"(?<![^\s(\[])[‘’](?=\d)")
+# An apostrophe that liblouis would take for a quotation mark: before digits ("in ’98"), or between a
+# digit and a letter ("the 1960’s").
+_APOSTROPHE_RE = re.compile(r"(?<![^\s(\[])[‘’](?=\d)|(?<=\d)’(?=[^\W\d_])")
 _TRAILING_PUNCTUATION = set(".,;:!?'\"’”)]…")
 _LINES_MAX = 60
 _TITLEPAGE_LINE_MAX = 80
@@ -112,6 +118,7 @@ class Block:
     align: str = ""
     ordered: bool = False
     start: int = 1
+    number_type: str = "1"
     items: list["ListItem"] = field(default_factory=list)
     children: list["Block"] = field(default_factory=list)
 
@@ -124,6 +131,8 @@ class Block:
 class ListItem:
     lines: list[Line]
     sublists: list[Block]
+    # The number the print gives this item, which the items after it count on from.
+    value: int | None = None
 
 
 def line_text(line: Iterable[Run]) -> str:
@@ -203,8 +212,15 @@ def _list_items(element) -> list[ListItem]:
         _inline_runs(li, 0, None, runs, include_self=False)
         # Only the lists directly in this item: the deeper ones belong to its sub-items.
         sublists = [_list_block(child) for child in li.iter("ul", "ol") if _nearest_list_item(child) is li]
-        items.append(ListItem(_split_lines(runs), sublists))
+        items.append(ListItem(_split_lines(runs), sublists, _int_attribute(li, "value")))
     return items
+
+
+def _int_attribute(element, name: str) -> int | None:
+    try:
+        return int(element.get(name, ""))
+    except ValueError:
+        return None
 
 
 def _nearest_list_item(element):
@@ -215,11 +231,29 @@ def _nearest_list_item(element):
 
 
 def _list_block(element) -> Block:
-    try:
-        start = int(element.get("start", "1"))
-    except ValueError:
-        start = 1
-    return Block("list", ordered=_tag(element) == "ol", start=start, items=_list_items(element))
+    start = _int_attribute(element, "start")
+    return Block("list", ordered=_tag(element) == "ol", start=1 if start is None else start,
+                 number_type=(element.get("type") or "1").strip(), items=_list_items(element))
+
+
+_ROMAN = ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"),
+          (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i"))
+
+
+def _item_number(n: int, number_type: str) -> str:
+    """The number of a list item as the print shows it, for the type attribute of its <ol>."""
+    if n < 1 or number_type not in ("a", "A", "i", "I"):
+        return str(n)
+    number = ""
+    if number_type in "aA":
+        while n:
+            n, letter = divmod(n - 1, 26)
+            number = chr(ord("a") + letter) + number
+    else:
+        for value, numeral in _ROMAN:
+            count, n = divmod(n, value)
+            number += numeral * count
+    return number.upper() if number_type.isupper() else number
 
 
 def _is_caption_container(element) -> bool:
@@ -316,6 +350,8 @@ class Translator:
 
     def __init__(self, parser_context: ParserContext = ParserContext()):
         self._parser_context = parser_context
+        # Words the text also has in ordinary case ("Keane"), so names and not letters to spell ("KEANE").
+        self.names: set[str] = set()
         self.untranslated: list[str] = []
         # The special symbols used, in the order they first appear: print character -> (braille, description).
         self.symbols: dict[str, tuple[str, str]] = {}
@@ -353,7 +389,6 @@ class Translator:
         text = "".join(chars)
         if not text:
             return ""
-        # A quotation mark before digits is an apostrophe ("in ’98").
         text = _APOSTROPHE_RE.sub("'", text)
         # "© 2026" is closed up, as the newsletter's transcribers write it.
         while m := _COPYRIGHT_SPACE_RE.search(text):
@@ -363,9 +398,12 @@ class Translator:
             typeform[i] = 0
         _extend_over_punctuation(text, typeform)
         # Abbreviations read letter by letter ("US", "SHL", "EDFs") are not contracted.
-        for start, end in _abbreviations(text):
+        for start, end in [*_abbreviations(text, self.names), *_letter_grades(text)]:
             for i in range(start, end):
                 typeform[i] |= louis.no_contract
+            # In an uncontracted word liblouis takes the apostrophe of "KTAR’s" for a quotation mark.
+            if text[end:end + 2] == "’s":
+                text = text[:end] + "'" + text[end + 1:]
         links = self._links(text, hrefs)
         # Addresses are contracted like other text, as the newsletter's transcribers do.
         self._note_symbols(text)
@@ -373,6 +411,7 @@ class Translator:
                                                   mode=louis.ucBrl)
         if _EIGHT_DOT_RE.search(braille):
             self.untranslated.append(text)
+        braille, out_pos = _use_deafblind_shortform(braille, out_pos)
 
         def at(i: int) -> int:
             return out_pos[i] if i < len(out_pos) else len(braille)
@@ -479,33 +518,86 @@ _WORD_PUNCTUATION_RE = re.compile(r"^[(\[\"“‘]+|[)\]\"”’.,;:!?]+$")
 _CAPS_WORD_RE = re.compile(r"^[^a-z]*[A-Z][^a-z]*[A-Z][^a-z]*$")
 
 
-def _abbreviations(text: str) -> list[tuple[int, int]]:
-    """Short words in capitals that are not part of a passage in capitals."""
+# Radio and television call letters, and the words near them that show they are call letters even when
+# they spell a word ("KING", "WIND").
+_CALL_LETTERS_RE = re.compile(r"[KW][A-Z]{2,3}")
+_BROADCASTS = {"AM", "FM", "TV", "HD"}
+_BROADCAST_RE = re.compile(r"radio|television|tv|stations?|am|fm|channel|broadcast(?:s|ing|er|ers)?|call|listeners?", re.I)
+_CALL_LETTERS_WITHIN = 3
+
+
+def _abbreviations(text: str, names: Iterable[str] = ()) -> list[tuple[int, int]]:
+    """Short words in capitals that are read letter by letter and not part of a passage in capitals."""
     words = [(m.start(), m.end()) for m in re.finditer(r"\S+", text)]
+    bare = [_WORD_PUNCTUATION_RE.sub("", text[s:e]) for s, e in words]
     found = []
     for m in _ABBREVIATION_RE.finditer(text):
         index = next(i for i, (s, e) in enumerate(words) if s <= m.start() < e)
-        neighbours = [text[s:e] for s, e in words[max(index - 1, 0):index] + words[index + 1:index + 2]]
         # liblouis leaves the whole symbols-sequence uncontracted, so the abbreviation must be the whole
-        # word: not joined to others ("CTRL+SHIFT") and not possessive (its apostrophe would become a quote).
-        whole_word = _WORD_PUNCTUATION_RE.sub("", text[words[index][0]:words[index][1]]) == m.group(0)
-        if whole_word and not any(_CAPS_WORD_RE.match(word) for word in neighbours) and _spelled_out(m.group(0)):
-            found.append((m.start(), m.end()))
+        # word, not joined to others ("CTRL+SHIFT").
+        if not re.fullmatch(re.escape(m.group(0)) + r"(?:['’]s|-(?:AM|FM|TV))?", bare[index]):
+            continue
+        neighbours = bare[max(index - 1, 0):index] + bare[index + 1:index + 2]
+        in_passage = any(_CAPS_WORD_RE.match(word) and word not in _BROADCASTS for word in neighbours)
+        if not in_passage and (_spelled_out(m.group(0), names) or _are_call_letters(bare, index, m.group(0))):
+            end = words[index][0] + text[words[index][0]:words[index][1]].find(bare[index]) + len(bare[index])
+            found.append((m.start(), end if "-" in bare[index] else m.end()))
     return found
 
 
-_CAPITALIZED_WORDS = {"AND", "FOR", "THE", "OF", "WITH", "YOU", "BUT", "NOT", "CAN", "ALL", "OUR", "WAS", "HIS",
-                      "HER", "ARE", "ONE", "NOW", "YES", "WHO", "HOW", "WHY", "OUT", "OFF", "NEW", "DAY", "WAY"}
+def _are_call_letters(bare: Sequence[str], index: int, word: str) -> bool:
+    near = [*bare[max(index - _CALL_LETTERS_WITHIN, 0):index], *bare[index + 1:index + 1 + _CALL_LETTERS_WITHIN],
+            *bare[index].split("-")[1:]]
+    return bool(_CALL_LETTERS_RE.fullmatch(word)) and any(_BROADCAST_RE.fullmatch(w) for w in near)
 
 
-def _spelled_out(word: str) -> bool:
-    """Whether a word in capitals is read letter by letter: short, or not pronounceable ("SHL", "LACCD").
+# Words in capitals that are said as words, but are not in the word list.
+_SAID_AS_WORDS = {"QWERTY", "OSHA", "FERPA"}
+_WORD_LIST_MAX = 6
+
+
+@functools.cache
+def _word_list() -> frozenset[str]:
+    """Common English words of 3 to 6 letters (see data/words-LICENSE.txt)."""
+    return frozenset(_DATA.joinpath("words.txt").read_text(encoding="ascii").split())
+
+
+def _spelled_out(word: str, names: Iterable[str] = ()) -> bool:
+    """Whether a word in capitals is read letter by letter: it is not an English word or a name.
 
     Words such as "STEM" or "SHIFT" are read as words and keep their contractions."""
     core = re.sub("s$", "", word)
-    if core in _CAPITALIZED_WORDS:
-        return False
-    return len(core) <= 3 or not re.search("[AEIOUY]", core) or bool(re.search("[^AEIOUY]{3}$", core))
+    if len(core) < 3:
+        return True
+    return not (len(core) > _WORD_LIST_MAX or core in _SAID_AS_WORDS or core.capitalize() in names
+                or core.lower() in _word_list())
+
+
+# "As" as letter grades: after a word such as "my" or "straight", by another grade ("Bs and As"), or
+# between words without capitals ("why As are important"), where the word "as" has no capital.
+_GRADES_RE = re.compile(r"\b(?:my|our|your|his|her|their|these|those|straight|all|mostly|got|gets|getting|get|earned|"
+                        r"earning|earns|earn|made|making|many|few|some|no|two|three|four|five|six|seven|eight)\s+"
+                        r"[\"“]?(As)\b(?!\s+(?:a|an|the|it|if|of|for|in|to|we|he|she|they|you|I)\b)"
+                        r"|\b(As)(?=(?:,?\s+(?:and|or)|,|/|\s*&)\s*[B-DF]s\b)"
+                        r"|\b[B-DF]s(?:,?\s+(?:and|or|to)|,|/|\s*&)\s*(As)\b"
+                        r"|(?<!\S)(?:[a-z][\w'’]*|\w+['’]s)\s+(As)(?=\s+[a-z])")
+
+
+def _letter_grades(text: str) -> list[tuple[int, int]]:
+    """The "As" that are letter grades, which liblouis would write with the wordsign for "as"."""
+    return [m.span(m.lastindex) for m in _GRADES_RE.finditer(text)]
+
+
+# "DeafBlind": liblouis does not use the shortform for "blind" after a capital inside a word.
+_DEAFBLIND, _BLIND_REST = "\u2819\u2802\u280b\u2820\u2803\u2807", "\u2814\u2819"
+
+
+def _use_deafblind_shortform(braille: str, out_pos: list[int]) -> tuple[str, list[int]]:
+    while (found := braille.find(_DEAFBLIND + _BLIND_REST)) >= 0:
+        cut = found + len(_DEAFBLIND)
+        braille = braille[:cut] + braille[cut + len(_BLIND_REST):]
+        out_pos = [p if p <= cut else max(p - len(_BLIND_REST), cut) for p in out_pos]
+    return braille, out_pos
 
 
 def _extend_over_punctuation(text: str, typeform: list[int]):
@@ -681,13 +773,10 @@ class IssueWriter:
                 if len(text) > _TITLEPAGE_LINE_MAX:
                     inner.append(_element("p", self.translate(line)))
                     continue
-                raw = "".join(run.text for run in line).strip()
                 if block.kind == "h" and block.level == 1:
-                    raw = raw.upper()  # The masthead title, which the braille capitalizes.
-                for part in _TITLEPAGE_GAP_RE.split(raw):
-                    if part.strip():
-                        inner.append(_element("p", self.translate(_line_with_text(line, part), emphasis=False),
-                                              "titlepage"))
+                    line = _upper(line)  # The masthead title, which the braille capitalizes.
+                inner += [_element("p", self.translate(part, emphasis=False), "titlepage")
+                          for part in _split_at_gaps(line)]
         return _element("div", "".join(inner), "fm-group") if inner else ""
 
     def title_page(self, blocks: Sequence[Block]) -> str:
@@ -699,7 +788,7 @@ class IssueWriter:
         join_next = False
         for block in blocks:
             if block.kind == "h" and block.level == 1:
-                title = _line_with_text(_join_lines(block.lines), line_text(_join_lines(block.lines)).upper())
+                title = _upper(_join_lines(block.lines))
                 groups.append([_element("h1", self.translate(title, emphasis=False), element_id="title")])
                 join_next = False
                 continue
@@ -729,24 +818,21 @@ class IssueWriter:
             if _CONTACT_RE.match(text) and groups[-1] and not _CONTACT_RE.match(previous):
                 groups.append([])
             previous = text
-            parts = [_SPACE_RE.sub(" ", part).strip()
-                     for part in _TITLEPAGE_GAP_RE.split("".join(run.text for run in line)) if part.strip()]
-            # "Vol. 69, No. 11," with the date after it, as the newsletter writes it.
-            if len(parts) > 1 and _VOLUME_RE.match(parts[0]) and not parts[0].endswith(","):
-                parts[0] += ","
-            for part in parts:
-                groups[-1].extend(_element("p", braille, "titlepage") for braille in self._title_page_lines(line, part))
+            for part in _split_at_gaps(line):
+                groups[-1].extend(_element("p", braille, "titlepage") for braille in self._title_page_lines(part))
         return [group for group in groups if group]
 
-    def _title_page_lines(self, line: Line, text: str) -> list[str]:
+    def _title_page_lines(self, line: Line) -> list[str]:
         """The braille lines of a title page line, broken where the newsletter breaks it."""
-        m = _TITLEPAGE_BREAK_RE.match(text)
+        def pieces(part: Line, m: re.Match[str] | None) -> list[Line]:
+            return [_slice(part, *m.span(g)) for g in (1, 2)] if m else [part]
+
         out = []
-        for part in (m.groups() if m else [text]):
-            braille = self.translate(_line_with_text(line, part), emphasis=False)
-            label = _TITLEPAGE_LABEL_RE.match(part)
+        for part in pieces(line, _TITLEPAGE_BREAK_RE.match(line_text(line))):
+            braille = self.translate(part, emphasis=False)
+            label = _TITLEPAGE_LABEL_RE.match(line_text(part))
             if label and len(re.sub("<[^>]+>", "", braille)) > _BRAILLE_LINE:
-                out += [self.translate(_line_with_text(line, piece), emphasis=False) for piece in label.groups()]
+                out += [self.translate(piece, emphasis=False) for piece in pieces(part, label)]
             else:
                 out.append(braille)
         return out
@@ -925,6 +1011,8 @@ class IssueWriter:
                 target.append(_element("p", self.translate(para.lines[0], emphasis=False), "centered"))
             elif para.kind == "date":
                 target.append(_element("p", self.translate(para.lines[0]), "left-justified"))
+            elif para.kind == "verse":
+                target.append(self.verse(para))
             elif para.kind in ("lines", "cc"):
                 target.append(_element("div", "".join(_element("p", self.translate(line)) for line in para.lines),
                                        "roster"))
@@ -958,6 +1046,8 @@ class IssueWriter:
         elif para.kind == "lines" and not closed:
             letter.append(_element("div", "".join(_element("p", self.translate(line)) for line in para.lines),
                                    "address"))
+        elif para.kind == "verse":
+            letter.append(self.verse(para))
         elif para.kind == "salutation":
             letter.append(_element("p", self.translate(para.lines[0]), "salutation"))
         elif para.kind == "cc":
@@ -969,6 +1059,9 @@ class IssueWriter:
         else:
             letter.append(_element("p", self.translate(para.lines[0])))
         return closed
+
+    def verse(self, para: _Para) -> str:
+        return _element("div", "".join(_element("p", self.translate(line)) for line in para.lines), "verse")
 
     def caption(self, line: Line) -> str:
         """A photo caption, 7-5, in transcriber's note indicators in place of the print's brackets."""
@@ -989,16 +1082,20 @@ class IssueWriter:
         return ""
 
     def list_block(self, block: Block, nested: bool = False) -> str:
-        if block.ordered and _is_series(block):
-            block = replace(block, ordered=False)
         items = []
-        for n, item in enumerate(block.items, start=block.start):
+        n = block.start - 1
+        for item in block.items:
+            n = n + 1 if item.value is None else item.value
             if not item.lines and not item.sublists:
                 continue
             lines = list(item.lines)
             first = lines.pop(0) if lines else []
-            prefix = "" if nested else f"{n}. " if block.ordered else "" if line_text(first).startswith(
-                ("•", "●", "▪", "-")) else _BULLET
+            if block.ordered:
+                number = _item_number(n, block.number_type) + "."
+                # Not when the print also has the number in the text.
+                prefix = "" if line_text(first).startswith(number) else number + " "
+            else:
+                prefix = "" if nested or line_text(first).startswith(("•", "●", "▪", "-")) else _BULLET
             inner = [self.translate([Run(prefix), *first]) if first else ""]
             sub_items = []
             for line in lines:
@@ -1044,10 +1141,49 @@ def _drop_prefix(line: Line, length: int) -> Line:
     return out
 
 
-def _line_with_text(line: Line, text: str) -> Line:
-    """A line of the given text with the emphasis and link of the line's first run."""
-    first = next((run for run in line if run.text.strip()), Run(""))
-    return [Run(text, first.emphasis, first.href)]
+def _slice(line: Line, start: int, end: int) -> Line:
+    """Part of a line, counted in the characters of its runs, with each piece's own emphasis and link."""
+    out: Line = []
+    position = 0
+    for run in line:
+        text = run.text[max(start - position, 0):max(end - position, 0)]
+        position += len(run.text)
+        if text:
+            out.append(replace(run, text=text))
+    return out
+
+
+def _collapse_spaces(line: Line) -> Line:
+    """The line with its spaces collapsed, so that its runs' text is exactly line_text(line)."""
+    out: Line = []
+    space = True
+    for run in line:
+        text = _SPACE_RE.sub(" ", run.text)
+        if space:
+            text = text.lstrip(" ")
+        if text:
+            space = text.endswith(" ")
+            out.append(replace(run, text=text))
+    while out and not (text := out[-1].text.rstrip(" ")):
+        out.pop()
+    if out:
+        out[-1] = replace(out[-1], text=text)
+    return out
+
+
+def _split_at_gaps(line: Line) -> list[Line]:
+    """The parts of a title page line between its wide gaps ("Vol. 69, No. 9        October 2026")."""
+    parts, start = [], 0
+    text = "".join(run.text for run in line)
+    for gap in _TITLEPAGE_GAP_RE.finditer(text):
+        parts.append(_slice(line, start, gap.start()))
+        start = gap.end()
+    parts.append(_slice(line, start, len(text)))
+    return [part for part in map(_collapse_spaces, parts) if part]
+
+
+def _upper(line: Line) -> Line:
+    return [replace(run, text=run.text.upper()) for run in line]
 
 
 # A paragraph ending "..., part of which said:" introduces quoted material that the print does not mark up.
@@ -1082,13 +1218,6 @@ def _wrap_quotations(blocks: Sequence[Block]) -> list[Block]:
         out.append(Block("quote", children=list(blocks[i:end])))
         i = end
     return out
-
-
-def _is_series(block: Block) -> bool:
-    """A numbered print list that is one sentence in parts ("the text;", "the Act;", ... "and"), which
-    the newsletter lists with bullets: the numbers are not steps."""
-    texts = [line_text(item.lines[0]) for item in block.items if item.lines]
-    return len(texts) >= 2 and all(re.search(r"[;,](?:\s+(?:and|or))?$", t) for t in texts[:-1])
 
 
 def _join_lines(lines: Sequence[Line]) -> Line:
@@ -1137,6 +1266,32 @@ def _is_all_italic(block: Block) -> bool:
     return bool(letters) and sum(1 for e in letters if e & _ITALIC and not e & _BOLD) >= 0.9 * len(letters)
 
 
+_VERSE_LINE_MAX = 80
+_VERSE_WORDS_MIN = 3
+# Lines that run on from the line before, as the lines of a sentence broken into verse do.
+_RUN_ON_RE = re.compile(r"(?:[a-z]|(?:And|But|Or|Nor|For|That|Who|Whose|Which|Where|When|While|With|Of|In|On|To|From|"
+                        r"Through|As|If|Till|Until|Like|Upon|Beneath|Within|Without)\b)")
+
+
+def _is_verse(texts: Sequence[str]) -> bool:
+    """Whether the lines of a print paragraph are verse: sentences broken into short lines.
+
+    Addresses, officers and award winners are also short lines, but they are names and places: most of
+    their words are capitalized, or they hold numbers or a "Label:"."""
+    if len(texts) < 3 or any(len(t) > _VERSE_LINE_MAX or _ITEM_RE.match(t) or re.search(r"\d|@|://", t) for t in texts):
+        return False
+    if _CLOSING_RE.match(texts[0]) or _CC_RE.match(texts[0]) or _SALUTATION_RE.match(texts[0]):
+        return False
+
+    def is_sentence_like(text: str) -> bool:
+        words = re.findall(r"[^\W\d_][\w'’]*", text)
+        return len(words) >= _VERSE_WORDS_MIN and sum(w[0].islower() for w in words) >= len(words) / 2
+
+    if sum(map(is_sentence_like, texts)) < 0.75 * len(texts):
+        return False
+    return any(re.search(r"[.,;:!?—]\W*$", t) for t in texts) or any(_RUN_ON_RE.match(t) for t in texts[1:])
+
+
 def _paras(block: Block) -> list[_Para]:
     """Split a print block into the newsletter's paragraphs and say what each one is."""
     if block.kind == "caption":
@@ -1148,6 +1303,8 @@ def _paras(block: Block) -> list[_Para]:
     if block.align == "center":
         return [_Para("centered", [line], block) for line in block.lines]
     texts = [line_text(line) for line in block.lines]
+    if _is_verse(texts):
+        return [_Para("verse", block.lines, block)]
     if _is_all_bold(block):
         return [_Para("note", [line], block) for line in block.lines]
     if _is_all_italic(block) and sum(len(t) for t in texts) > _LINES_MAX:
@@ -1182,8 +1339,41 @@ def _paras(block: Block) -> list[_Para]:
     return paras
 
 
+def _all_blocks(blocks: Iterable[Block]) -> Iterable[Block]:
+    """The blocks and those inside them, with the items of lists as blocks of their own."""
+    for block in blocks:
+        yield block
+        yield from _all_blocks(block.children)
+        for item in block.items:
+            yield Block("p", lines=item.lines)
+            yield from _all_blocks(item.sublists)
+
+
 _SYMBOLS_PLACEHOLDER = "<?special-symbols?>"
 _BYLINE_RE = re.compile(r"(?:(?:presented|written|compiled|edited|remarks|interview)\s+)?by\s", re.I)
+
+
+def _issue_title(root) -> str:
+    title = " ".join((root.findtext(".//title") or "").split())
+    return re.sub(r"^Complete\s+", "", title, flags=re.I)
+
+
+_COPYRIGHT_YEAR_RE = re.compile(r"(?:Copyright|©)\s*(?:©\s*)?((?:19|20)\d\d)\b", re.I)
+_YEAR_RE = re.compile(r"\b((?:19|20)\d\d)\b")
+_CREATOR = "NFB"
+
+
+def print_html_metadata(data: bytes) -> list[MetadataItem]:
+    """The package metadata that the print HTML of an issue gives: its title, creator and copyright year."""
+    root = lxml.html.document_fromstring(decode_print_html(data))
+    title = _issue_title(root)
+    metadata: list[MetadataItem] = [Creator(_CREATOR)]
+    if title:
+        metadata.append(Title(title))
+    # The year of the issue itself, as an article may have a copyright notice of its own.
+    if year := _YEAR_RE.search(title) or _COPYRIGHT_YEAR_RE.search(root.text_content()):
+        metadata.append(DateCopyrighted(year.group(1)))
+    return metadata
 
 
 def convert_print_html(text: str, parser_context: ParserContext = ParserContext(),
@@ -1193,11 +1383,11 @@ def convert_print_html(text: str, parser_context: ParserContext = ParserContext(
     The text is the file as read with surrogateescape, so its bytes are decoded here."""
     root = lxml.html.document_fromstring(decode_print_html(text.encode("utf-8", "surrogateescape")))
     if document_title is not None:
-        title = " ".join((root.findtext(".//title") or "").split())
-        document_title.append(re.sub(r"^Complete\s+", "", title, flags=re.I))
+        document_title.append(_issue_title(root))
     body = root.body if root.find("body") is not None or root.tag == "body" else root
     blocks = read_blocks(body, [])
     translate = Translator(parser_context)
+    translate.names = set(re.findall(r"\b[A-Z][a-z]+\b", " ".join(b.text for b in _all_blocks(blocks))))
     writer = IssueWriter(translate)
 
     # The title page and masthead end at the first rule, or else at the first article.

@@ -270,6 +270,11 @@ class Plugin(ABC):
         """Whether a single print HTML file can be converted in place of the BRFs."""
         return False
 
+    def input_metadata(self, input_files: Sequence[str]) -> list[MetadataItem]:
+        """The package metadata that the input files give, such as an issue's title. It fills in the
+        metadata the user has not set."""
+        return []
+
     @abstractmethod
     def create_brf_parser(
             self,
@@ -292,8 +297,9 @@ class Plugin(ABC):
 
 class _DelegatingPluginImpl(Plugin):
     def __init__(self, plugin_id: str, name: str, brf_parser_factory, file_mapper, bundler_factory,
-                 print_html_input: bool = False):
+                 print_html_input: bool = False, metadata_reader=None):
         super().__init__(plugin_id, name)
+        self._metadata_reader = metadata_reader
         self._brf_parser_factory = brf_parser_factory
         self._file_mapper = file_mapper
         self._bundler_factory = bundler_factory
@@ -302,6 +308,9 @@ class _DelegatingPluginImpl(Plugin):
     @property
     def print_html_input(self) -> bool:
         return self._print_html_input
+
+    def input_metadata(self, input_files: Sequence[str]) -> list[MetadataItem]:
+        return self._metadata_reader(input_files) if self._metadata_reader else []
 
     def create_brf_parser(
             self,
@@ -318,10 +327,14 @@ class _DelegatingPluginImpl(Plugin):
 
 
 def create_plugin(plugin_id: str, name: str, brf_parser_factory,
-                  file_mapper, bundler_factory=EBrlZippedBundler, print_html_input: bool = False) -> Plugin:
+                  file_mapper, bundler_factory=EBrlZippedBundler, print_html_input: bool = False,
+                  metadata_reader=None) -> Plugin:
     """Create a plugin by providing the information required.
 
     With print_html_input the plugin also accepts one print HTML file (see check_input_files); its
-    parser factory is then given that file as brf_path and must convert it."""
+    parser factory is then given that file as brf_path and must convert it.
+
+    metadata_reader gives the metadata found in a list of input files (see Plugin.input_metadata)."""
     return _DelegatingPluginImpl(plugin_id, name, brf_parser_factory=brf_parser_factory, file_mapper=file_mapper,
-                                 bundler_factory=bundler_factory, print_html_input=print_html_input)
+                                 bundler_factory=bundler_factory, print_html_input=print_html_input,
+                                 metadata_reader=metadata_reader)

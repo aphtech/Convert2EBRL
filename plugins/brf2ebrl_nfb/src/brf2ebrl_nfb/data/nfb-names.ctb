@@ -1,0 +1,17 @@
+# Rules added to contracted UEB (en-ueb-g2.ctb) for the NFB Braille Monitor.
+#
+# A groupsign is not used where its letters belong to different syllables
+# (UEB 10.11). liblouis knows the common words; these are the letter groups
+# that surnames and place names share, so they work for names it has not met.
+# To add a name, give its letters up to the end of the groupsign, with the
+# groupsign's letters written out.
+
+# ng-h: Lang-ham, Lang-hans. "ing" keeps its groupsign (Bing-ham), as it
+# is matched first.
+always ngh 1345-1245-125
+
+# t-h and s-h before German name endings: Alt-haus, Alt-hoff, Weis-haus
+always thaus 2345-125-1-136-234
+always thoff 2345-125-12356-124
+always shaus 234-125-1-136-234
+always sheim 234-125-15-24-134

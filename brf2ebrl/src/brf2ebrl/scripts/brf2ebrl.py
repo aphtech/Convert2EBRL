@@ -143,7 +143,7 @@ def main():
     )
     running_heads = args.running_heads
     notifications = []
-    if unset := find_unset_metadata([]):
+    if unset := find_unset_metadata(parser_plugin[0].input_metadata(input_brf)):
         logging.warning("The command line cannot set metadata yet, so the package will contain placeholder values for: "
                         f"{', '.join(i.name for i in unset)}. Use the Convert2EBRL application to set them.")
     parser_options = {EBrailleParserOptions.page_layout: page_layout, EBrailleParserOptions.images_path: input_images, EBrailleParserOptions.detect_running_heads: running_heads}

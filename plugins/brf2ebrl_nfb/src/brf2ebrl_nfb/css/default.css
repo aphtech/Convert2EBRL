@@ -48,6 +48,7 @@
    div.address          a letter's inside address, one p per line (1-3)
    div.event-details    organization, place and date under an article title
    div.roster           names and roles set off inside an article
+   div.verse            lines of a poem or song, one p per line (1-3)
    div.transcript       speaker turns and their continuation paragraphs
    ========================================================================== */
 
@@ -109,13 +110,18 @@ h3 + h3 {
 
 /* "Special symbols used in this volume" (the heading just before the
    symbols list and the contents): centered, blank line after. The print
-   HTML conversion makes it an h1, the BRF conversion an h2. */
+   HTML conversion makes it an h1, which follows the title page and has a
+   blank line before it; the BRF conversion makes it an h2. */
 h1:has(+ ul + nav.toc),
 h2:has(+ ul + nav.toc) {
   text-align: center;
   text-wrap: balance;
   padding-inline: 3ch;
   margin: 0;
+}
+
+h1:has(+ ul + nav.toc) {
+  margin-top: 1rem;
 }
 
 /* --------------------------------------------------------------------------
@@ -334,6 +340,13 @@ blockquote p.closing {
   text-indent: -2ch;
 }
 
+/* Verse: each line 1-3 */
+.verse > p {
+  margin: 0;
+  padding-left: 2ch;
+  text-indent: -2ch;
+}
+
 /* Quoted text: 5-3, 5-5 and 7-5 */
 p.quote {
   margin: 0 0 0 2ch;
@@ -396,7 +409,8 @@ ul.steps > li > p.note {
 blockquote,
 .letter,
 .event-details,
-.roster {
+.roster,
+.verse {
   margin: 1rem 0;
   padding: 0;
 }

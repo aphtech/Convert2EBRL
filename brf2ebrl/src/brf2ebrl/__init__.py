@@ -10,12 +10,18 @@ from tempfile import TemporaryDirectory
 from typing import Iterable, Callable
 
 from brf2ebrl.common import PageLayout
-from brf2ebrl.parser import detector_parser, parse, ParserContext, ParserException, Parser
+from brf2ebrl.parser import detector_parser, parse, EBrailleParserOptions, ParserContext, ParserException, Parser
 from brf2ebrl.plugin import Plugin, EBrlZippedBundler, is_print_html
+from brf2ebrl.utils.metadata import fill_unset_metadata
 
 def convert(selected_plugin: Plugin, input_brf_list: Iterable[str], output_ebrf: str,
             progress_callback: Callable[[int, float], None] = lambda x,y: None, parser_passes: int|None =None, parser_context: ParserContext = ParserContext()):
-    with selected_plugin.create_bundler(output_ebrf, **parser_context.options) as out_bundle:
+    input_brf_list = list(input_brf_list)
+    metadata_key = EBrailleParserOptions.metadata_entries
+    # What the input files say about the publication fills in the metadata the user has not set.
+    bundler_options = {**parser_context.options, metadata_key: fill_unset_metadata(
+        parser_context.options.get(metadata_key, ()), selected_plugin.input_metadata(input_brf_list))}
+    with selected_plugin.create_bundler(output_ebrf, **bundler_options) as out_bundle:
         with TemporaryDirectory() as temp_dir:
             os.makedirs(os.path.join(temp_dir, "images"), exist_ok=True)
             for index, brf in enumerate(input_brf_list):

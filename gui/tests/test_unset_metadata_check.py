@@ -35,6 +35,14 @@ def test_filled_metadata_has_no_unset_fields(widget):
     assert widget.unset_entries() == []
 
 
+def test_metadata_found_in_the_input_is_not_unset(widget):
+    unset = widget.unset_entries([Title("Issue"), Creator("NFB")])
+    assert [i.name for i in unset] == ["Producer", "Copyrighted"]
+    # The tab keeps its own items, so the row to edit can be found and the next input starts afresh.
+    assert all(any(i is e for e in widget.metadata_entries) for i in unset)
+    assert len(widget.unset_entries()) == 4
+
+
 def test_focus_entry_selects_row(widget):
     widget.show()
     unset = widget.unset_entries()

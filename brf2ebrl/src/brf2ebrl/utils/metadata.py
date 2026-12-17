@@ -134,6 +134,16 @@ def find_unset_metadata(data: Iterable[MetadataItem]) -> list[MetadataItem]:
     return [item for item in ensure_default_metadata(data) if is_unset(item)]
 
 
+def fill_unset_metadata(data: Iterable[MetadataItem], found: Iterable[MetadataItem]) -> list[MetadataItem]:
+    """The metadata with its unset items replaced by those found in the input files.
+
+    Items with a value are kept, as the user entered them, and no item is changed: an item still
+    unset is the same object, and a missing type is added."""
+    found = list(found)
+    filled = [next((f for f in found if type(f) is type(item)), item) if is_unset(item) else item for item in data]
+    return filled + [f for f in found if not any(type(item) is type(f) for item in filled)]
+
+
 def ensure_default_metadata(data: Iterable[MetadataItem]) -> Iterable[MetadataItem]:
     """Add a fresh default item for every default type missing from data.
 

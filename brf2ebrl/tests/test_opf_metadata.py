@@ -76,3 +76,12 @@ def test_find_unset_metadata_filled():
     from brf2ebrl.utils.metadata import find_unset_metadata, Creator, Producer
     items = [Title("Book"), Creator("Author"), Producer("  -  "), DateCopyrighted("2009")]
     assert [i.name for i in find_unset_metadata(items)] == ["Producer"]
+
+
+def test_fill_unset_metadata_keeps_what_the_user_entered():
+    from brf2ebrl.utils.metadata import fill_unset_metadata, Creator, Producer
+    title, creator, producer = Title("Mine"), Creator(), Producer()
+    filled = fill_unset_metadata([title, creator, producer], [Title("Found"), Creator("NFB"), DateCopyrighted("2026")])
+    assert [(type(i), i.value) for i in filled] == [(Title, "Mine"), (Creator, "NFB"), (Producer, "-"),
+                                                    (DateCopyrighted, "2026")]
+    assert creator.value == "-" and filled[2] is producer

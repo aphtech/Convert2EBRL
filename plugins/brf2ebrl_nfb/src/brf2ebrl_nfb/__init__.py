@@ -31,10 +31,11 @@ from brf2ebrl.common.table_detectors import create_listed_detector, create_table
 from brf2ebrl.common.volume_markers import remove_volume_markers
 from brf2ebrl.parser import detector_parser, Parser, ParserContext
 from brf2ebrl.plugin import create_plugin, is_print_html
+from brf2ebrl.utils.metadata import MetadataItem
 from brf2ebrl_bana.tn_detectors import tn_indicators_block_matcher, tag_inline_tn, tag_symbols_list_tn
 
 from brf2ebrl_nfb.bundler import NfbZippedBundler
-from brf2ebrl_nfb.html_source import create_print_html_parser
+from brf2ebrl_nfb.html_source import create_print_html_parser, print_html_metadata
 from brf2ebrl_nfb.links import create_link_pass
 from brf2ebrl_nfb.detectors import create_nfb_block_detectors, mark_article_separators
 from brf2ebrl_nfb.groups import group_blocks
@@ -243,8 +244,21 @@ def _create_image_detection_parser_pass(brf_path, images_path, output_path, page
     return None
 
 
+def read_input_metadata(input_files: Sequence[str]) -> list[MetadataItem]:
+    """The metadata in a print HTML file chosen on its own; BRFs have none to read."""
+    if len(input_files) != 1 or not is_print_html(input_files[0]):
+        return []
+    try:
+        with open(input_files[0], "rb") as f:
+            return print_html_metadata(f.read())
+    except (OSError, ValueError) as e:
+        logging.warning("Could not read the metadata in %s: %s", input_files[0], e)
+        return []
+
+
 PLUGIN = create_plugin(plugin_id=PLUGIN_ID, name="Convert NFB Braille Monitor BRF to eBraille",
                        brf_parser_factory=create_brf2ebrl_parser,
                        file_mapper=lambda input_file, index: f"vol{index}.html",
                        bundler_factory=NfbZippedBundler,
-                       print_html_input=True)
+                       print_html_input=True,
+                       metadata_reader=read_input_metadata)

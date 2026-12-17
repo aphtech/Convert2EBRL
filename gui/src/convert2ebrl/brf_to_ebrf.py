@@ -240,7 +240,8 @@ class Brf2EbrfWidget(QWidget):
         if problem := check_input_files(selected_plugin, brf_list):
             QMessageBox.warning(self, "Cannot convert these files", problem)
             return
-        if (unset := self._metadata_form.unset_entries()) and not confirm_convert_with_unset_metadata(self, unset):
+        unset = self._metadata_form.unset_entries(selected_plugin.input_metadata(brf_list))
+        if unset and not confirm_convert_with_unset_metadata(self, unset):
             self._tab_widget.setCurrentWidget(self._metadata_form)
             self._metadata_form.focus_entry(unset[0])
             return

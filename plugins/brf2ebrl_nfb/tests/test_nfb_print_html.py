@@ -105,7 +105,7 @@ def test_title_page_groups_lines_and_drops_rules_and_page_links(tmp_path):
     assert (title.get("id"), _text(title)) == ("title", ueb("BRAILLE MONITOR"))
     assert groups == [
         [],
-        [ueb("Vol. 69, No. 9,"), ueb("October 2026")],
+        [ueb("Vol. 69, No. 9"), ueb("October 2026")],
         [ueb("Chris Danielsen, Editor")],  # Emphasis is not kept on the title page.
         [ueb("Mark Riccobono, President")],
         [ueb("Email: communications@nfb.org")],  # Contact lines are a group of their own.

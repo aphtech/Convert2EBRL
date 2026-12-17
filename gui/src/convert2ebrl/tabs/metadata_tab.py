@@ -11,7 +11,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QTableView, QAbstractItemView, QGroupBox, QHBoxLayout, QPushButton, \
     QMenu
 from brf2ebrl.utils.metadata import MetadataItem, Creator, Title, Identifier, Language, BrailleSystem, DateCopyrighted, \
-    PublicationDate, Producer, CellType, CompleteTranscription, find_unset_metadata
+    PublicationDate, Producer, CellType, CompleteTranscription, fill_unset_metadata, find_unset_metadata
 
 from convert2ebrl.metadata.metadata_delegate import MetadataItemDelegate
 from convert2ebrl.metadata.metadata_model import MetadataTableModel
@@ -89,9 +89,9 @@ class MetadataWidget(QWidget):
     @property
     def metadata_entries(self) -> Iterable[MetadataItem]:
         return *self._required_metadata.metadata_entries, *self._additional_metadata.metadata_entries
-    def unset_entries(self) -> list[MetadataItem]:
-        """Metadata that would be written with placeholder values."""
-        return find_unset_metadata(self.metadata_entries)
+    def unset_entries(self, found: Iterable[MetadataItem] = ()) -> list[MetadataItem]:
+        """Metadata that would be written with placeholder values, as it is neither entered nor found in the input."""
+        return find_unset_metadata(fill_unset_metadata(self.metadata_entries, found))
     def focus_entry(self, item: MetadataItem):
         """Move keyboard focus to the row for item, so the user can press F2 to edit it."""
         if not self._required_metadata.focus_item(item) and not self._additional_metadata.focus_item(item):
