@@ -10,7 +10,7 @@ from abc import abstractmethod, ABC
 from collections import Counter, deque
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, datetime, UTC
+from datetime import datetime, UTC
 from importlib import resources
 from importlib.metadata import entry_points
 from mimetypes import MimeTypes
@@ -26,8 +26,9 @@ from brf2ebrl.parser import Parser
 from brf2ebrl.utils import list_sub_paths
 from brf2ebrl.utils.back_translation import back_translate_page_number
 from brf2ebrl.utils.ebrl import create_navigation_html, PageRef, HeadingRef
-from brf2ebrl.utils.metadata import DEFAULT_METADATA, MetadataItem, ensure_default_metadata
-from brf2ebrl.utils.opf import PACKAGE, METADATA, MANIFEST, SPINE, ITEM, ITEMREF, META, FORMAT, DATE
+from brf2ebrl.utils.metadata import MetadataItem, ensure_default_metadata
+from brf2ebrl.utils.opf import PACKAGE, METADATA, MANIFEST, SPINE, ITEM, ITEMREF, META, FORMAT, \
+    OPF_NAMESPACE, DC_NAMESPACE
 
 _HEADING_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 # Extensions of a print HTML file, which a plugin may accept in place of the BRFs.
@@ -118,23 +119,35 @@ class OpfFileEntry:
     is_nav_document: bool = False
 
 
+EBRAILLE_FORMAT = "eBraille 1.0"
+# Tactile graphic formats allowed in a11y:tactileGraphics, keyed by media type.
+_TACTILE_GRAPHIC_FORMATS = {"image/jpeg": "JPG", "image/png": "PNG", "image/svg+xml": "SVG", "application/pdf": "PDF"}
+
+
+def _tactile_graphics_value(file_entries: dict[str, OpfFileEntry]) -> str:
+    """a11y:tactileGraphics value: "none", or the formats used, most used first (e.g. "PNG, PDF")."""
+    def format_name(media_type: str) -> str:
+        if media_type in _TACTILE_GRAPHIC_FORMATS:
+            return _TACTILE_GRAPHIC_FORMATS[media_type]
+        extension = _MIMETYPES.guess_extension(media_type)
+        return extension[1:].upper() if extension else media_type
+    counts = Counter(format_name(d.media_type) for d in file_entries.values() if d.tactile_graphic)
+    if not counts:
+        return "none"
+    return ", ".join(f for f, _ in sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+
+
 def _create_opf_str(file_entries: dict[str, OpfFileEntry],
-                    metadata_entries: Iterable[MetadataItem] = DEFAULT_METADATA) -> bytes:
+                    metadata_entries: Iterable[MetadataItem] = ()) -> bytes:
     files_list = [(f"file{i}", n, d.media_type, d.in_spine, d.is_nav_document) for i, (n, (d)) in
                   enumerate(file_entries.items())]
-    graphic_types = " ".join(sorted(
-        Counter(_MIMETYPES.guess_extension(d.media_type)[1:] for n, d in file_entries.items() if d.tactile_graphic),
-        key=lambda item: item[1], reverse=True))
     opf = PACKAGE(
         {"unique-identifier": "bookid", "version": "3.0"},
         METADATA(
             # Auto generated metadata
-            FORMAT("1.0"),
-            DATE(date.today().isoformat()),
-            META({"property": "dcterms:modified"}, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M%SZ")),
-            *([META({"property": "a11y:tactileGraphics"}, "false")] if not graphic_types else [
-                META({"property": "a11y:tactileGraphics"}, "true"),
-                META({"property": "a11y:graphicType"}, graphic_types)]),
+            FORMAT(EBRAILLE_FORMAT),
+            META({"property": "dcterms:modified"}, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")),
+            META({"property": "a11y:tactileGraphics"}, _tactile_graphics_value(file_entries)),
             # User defined metadata
             *[x.to_xml() for x in ensure_default_metadata(metadata_entries)],
         ),
@@ -143,11 +156,15 @@ def _create_opf_str(file_entries: dict[str, OpfFileEntry],
               in files_list]),
         SPINE(*[ITEMREF({"idref": i}) for i, _, _, s, _ in files_list if s])
     )
+    # The package's unique-identifier attribute must reference the id of a dc:identifier element.
+    identifier = opf.find(f"{{{OPF_NAMESPACE}}}metadata/{{{DC_NAMESPACE}}}identifier")
+    if identifier is not None:
+        identifier.set("id", "bookid")
     return etree.tostring(opf, xml_declaration=True, pretty_print=True, encoding="UTF-8")
 
 
 class EBrlZippedBundler(Bundler):
-    def __init__(self, name: str, metadata_entries: Iterable[MetadataItem] = DEFAULT_METADATA, *args, **kwargs):
+    def __init__(self, name: str, metadata_entries: Iterable[MetadataItem] = (), *args, **kwargs):
         self._files: dict[str, OpfFileEntry] = {}
         self.metadata_entries = metadata_entries
         self._zipfile = ZipFile(name, 'w', compression=ZIP_DEFLATED)
@@ -253,6 +270,11 @@ class Plugin(ABC):
         """Whether a single print HTML file can be converted in place of the BRFs."""
         return False
 
+    def input_metadata(self, input_files: Sequence[str]) -> list[MetadataItem]:
+        """The package metadata that the input files give, such as an issue's title. It fills in the
+        metadata the user has not set."""
+        return []
+
     @abstractmethod
     def create_brf_parser(
             self,
@@ -275,8 +297,9 @@ class Plugin(ABC):
 
 class _DelegatingPluginImpl(Plugin):
     def __init__(self, plugin_id: str, name: str, brf_parser_factory, file_mapper, bundler_factory,
-                 print_html_input: bool = False):
+                 print_html_input: bool = False, metadata_reader=None):
         super().__init__(plugin_id, name)
+        self._metadata_reader = metadata_reader
         self._brf_parser_factory = brf_parser_factory
         self._file_mapper = file_mapper
         self._bundler_factory = bundler_factory
@@ -285,6 +308,9 @@ class _DelegatingPluginImpl(Plugin):
     @property
     def print_html_input(self) -> bool:
         return self._print_html_input
+
+    def input_metadata(self, input_files: Sequence[str]) -> list[MetadataItem]:
+        return self._metadata_reader(input_files) if self._metadata_reader else []
 
     def create_brf_parser(
             self,
@@ -301,10 +327,14 @@ class _DelegatingPluginImpl(Plugin):
 
 
 def create_plugin(plugin_id: str, name: str, brf_parser_factory,
-                  file_mapper, bundler_factory=EBrlZippedBundler, print_html_input: bool = False) -> Plugin:
+                  file_mapper, bundler_factory=EBrlZippedBundler, print_html_input: bool = False,
+                  metadata_reader=None) -> Plugin:
     """Create a plugin by providing the information required.
 
     With print_html_input the plugin also accepts one print HTML file (see check_input_files); its
-    parser factory is then given that file as brf_path and must convert it."""
+    parser factory is then given that file as brf_path and must convert it.
+
+    metadata_reader gives the metadata found in a list of input files (see Plugin.input_metadata)."""
     return _DelegatingPluginImpl(plugin_id, name, brf_parser_factory=brf_parser_factory, file_mapper=file_mapper,
-                                 bundler_factory=bundler_factory, print_html_input=print_html_input)
+                                 bundler_factory=bundler_factory, print_html_input=print_html_input,
+                                 metadata_reader=metadata_reader)

@@ -106,11 +106,12 @@ def _mhtml(html: str) -> bytes:
 
 
 def test_every_way_the_page_is_saved_gives_the_same_braille(tmp_path):
-    utf8 = _volume(tmp_path, ISSUE.encode("utf-8"))
+    # The package has its own identifier and time each time, so only the braille is compared.
+    utf8 = _volume(tmp_path, ISSUE.encode("utf-8"))[:2]
     # Windows-1252, as the page declares: the curly apostrophe is the byte 0x92, not valid UTF-8.
     assert b"\x92" in ISSUE.encode("cp1252")
-    assert _volume(tmp_path, ISSUE.encode("cp1252")) == utf8
-    assert _volume(tmp_path, _mhtml(ISSUE)) == utf8
+    assert _volume(tmp_path, ISSUE.encode("cp1252"))[:2] == utf8
+    assert _volume(tmp_path, _mhtml(ISSUE))[:2] == utf8
     volume = utf8[0]
     assert ueb("Blind People’s Movement") in volume
     # Nothing untranslated: no 8-dot cells, which is how liblouis writes a character it cannot translate.
@@ -144,7 +145,7 @@ def test_title_page_lines_and_groups(tmp_path):
     assert groups == [
         [("h1", ueb("BRAILLE MONITOR"))],
         [("p", ueb("The Flagship Magazine of the")), ("p", ueb("Blind People’s Movement"))],
-        [("p", ueb("Vol. 69, No. 11,")), ("p", ueb("December 2026"))],
+        [("p", ueb("Vol. 69, No. 11")), ("p", ueb("December 2026"))],
         [("p", ueb("Published by the")), ("p", ueb("National Federation of the Blind")),
          ("p", ueb("Mark Riccobono, President")), ("p", ueb("200 East Wells Street"))],
         [("p", ueb("Phone: (410) 659-9314")), ("p", ueb("On the Web:")), ("p", ueb("https://nfb.org/braille-monitor"))],
@@ -186,12 +187,12 @@ def test_masthead_subheading_levels(tmp_path):
     assert ("h2", ueb("Contribute an Article or Letter")) in headings
 
 
-def test_numbered_series_is_a_bulleted_list(tmp_path):
+def test_numbered_series_keeps_the_numbers_of_the_print(tmp_path):
     root = _root(_body())
     series = [ul for ul in root.iter("ul") if ueb("the Act; and") in _text(ul)][0]
-    assert series.get("class") is None
-    assert [_text(li) for li in series] == [ueb("• the text of Section 504 itself;"), ueb("• the Act; and"),
-                                            ueb("• state funding.")]
+    assert series.get("class") == "steps"
+    assert [_text(li) for li in series] == [ueb("1. the text of Section 504 itself;"), ueb("2. the Act; and"),
+                                            ueb("3. state funding.")]
 
 
 def test_quoted_profile_is_a_blockquote_with_its_list(tmp_path):
