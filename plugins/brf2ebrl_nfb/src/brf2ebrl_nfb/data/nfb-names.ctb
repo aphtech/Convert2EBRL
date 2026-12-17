@@ -1,8 +1,10 @@
 # Rules added to contracted UEB (en-ueb-g2.ctb) for the NFB Braille Monitor.
 #
-# A groupsign is not used where its letters belong to different syllables
-# (UEB 10.11). liblouis knows the common words; these are the letter groups
-# that surnames and place names share, so they work for names it has not met.
+# The groupsigns for ch, gh, sh, th and wh are not used where the h is
+# sounded (UEB 10.11.2), as in Lang-ham and Alt-haus. This is not a rule about
+# syllable breaks in general, so do not add names for those. liblouis knows the
+# common words; these are the letter groups that surnames and place names share,
+# so they work for names it has not met.
 # To add a name, give its letters up to the end of the groupsign, with the
 # groupsign's letters written out.
 

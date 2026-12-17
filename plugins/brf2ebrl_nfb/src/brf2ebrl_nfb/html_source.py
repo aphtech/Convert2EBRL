@@ -76,6 +76,7 @@ _TN_OPEN, _TN_CLOSE = "\u2828\u2823", "\u2828\u281c"
 # Headings of the masthead that are a level down from the print's: "Views and Corrections Note" is
 # under "Contribute an Article or Letter", as "Submission Guidelines" is.
 _SUBHEADING_LEVELS = {"views and corrections note": 3}
+_COPYRIGHT_NOTICE_RE = re.compile(r"©|\bCopyright\s+(?:\(c\)\s*)?(?:19|20)\d\d\b", re.I)
 _COPYRIGHT_LINE_RE = re.compile(r"^Copyright \d{4} by the National Federation of the Blind\.?$", re.I)
 _VOLUME_RE = re.compile(r"^Vol\.\s*\d+\s*,\s*No\.\s*\d+", re.I)
 # Masthead lines the newsletter breaks before the organization's name.
@@ -552,7 +553,7 @@ def _are_call_letters(bare: Sequence[str], index: int, word: str) -> bool:
 
 
 # Words in capitals that are said as words, but are not in the word list.
-_SAID_AS_WORDS = {"QWERTY", "OSHA", "FERPA"}
+_SAID_AS_WORDS = {"QWERTY", "OSHA", "FERPA", "CENA", "OSERS"}
 _WORD_LIST_MAX = 6
 
 
@@ -850,14 +851,19 @@ class IssueWriter:
 
     # Contents --------------------------------------------------------------
 
-    def contents(self, title: Block, blocks: Sequence[Block], articles: Sequence[tuple[Block, str]]) -> str:
+    def contents(self, title: Block, blocks: Sequence[Block], articles: Sequence[tuple[Block, str]],
+                 has_copyright: bool = False) -> str:
+        """The contents list. The copyright line after it is only kept when the front matter has no
+        copyright notice (has_copyright), as in the issues with the older page layout."""
         before, entries, after = [], [], []
         next_article = 0
         for block in blocks:
             found = self._find_article(block, articles, next_article) if block.kind == "p" else None
             if found is None:
-                if (not entries and _VOLUME_RE.match(block.text)) or _COPYRIGHT_LINE_RE.match(block.text):
-                    continue  # The volume and date are on the title page, the copyright in the masthead.
+                if not entries and _VOLUME_RE.match(block.text):
+                    continue  # The volume and date are on the title page.
+                if has_copyright and _COPYRIGHT_LINE_RE.match(block.text):
+                    continue
                 (after if entries else before).append(block)
                 continue
             next_article = found + 1
@@ -1420,7 +1426,8 @@ def convert_print_html(text: str, parser_context: ParserContext = ParserContext(
                 loose = []
             if _SYMBOLS_PLACEHOLDER not in out:
                 out.append(_SYMBOLS_PLACEHOLDER)
-            out.append(writer.contents(block, blocks[i + 1:j], articles))
+            has_copyright = any(_COPYRIGHT_NOTICE_RE.search(b.text) for b in _all_blocks(blocks[:i]))
+            out.append(writer.contents(block, blocks[i + 1:j], articles, has_copyright))
             after_break, in_article = True, False
             i = j
             continue

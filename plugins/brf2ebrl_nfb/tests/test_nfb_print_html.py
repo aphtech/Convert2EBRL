@@ -137,9 +137,9 @@ def test_articles_are_separated_like_the_brf(tmp_path):
     body = [(e.tag, e.get("class")) for e in root.find("body")]
     titles = [i for i, item in enumerate(body) if item == ("h1", "article-title")]
     # No separator before the first article after the contents; one before each of the others.
-    assert body[titles[0] - 1] == ("nav", "toc")
-    # The copyright line under the contents is left out, as the masthead has the copyright.
-    assert ueb("Copyright 2026") not in _text(root.find("body"))
+    # The copyright line under the contents is kept, as it is the issue's only copyright notice.
+    assert body[titles[0] - 2:titles[0]] == [("nav", "toc"), ("p", "centered")]
+    assert _text(root.find("body")[titles[0] - 1]) == ueb("Copyright 2026 by the National Federation of the Blind")
     assert all(body[i - 1] == ("p", "separator") for i in titles[1:])
     assert _text(root.find_class("separator")[0]) == SEPARATOR
     assert [_text(p) for p in root.find_class("byline")] == [ueb("by Chris Danielsen"), ueb("by Lia Stone"),

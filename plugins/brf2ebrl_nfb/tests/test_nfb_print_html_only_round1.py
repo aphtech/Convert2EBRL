@@ -113,7 +113,7 @@ def test_the_word_as_keeps_its_wordsign(text):
 @pytest.mark.parametrize("text,cells", [
     ("KTAR", "⠅⠞⠁⠗"), ("KSTAR", "⠅⠎⠞⠁⠗"), ("KARN", "⠅⠁⠗⠝"), ("the KTAR’s host", "⠅⠞⠁⠗⠄⠎"), ("KTAR-FM", "⠅⠞⠁⠗⠤⠠⠠⠋⠍"),
     ("KTAR FM", "⠅⠞⠁⠗"), ("radio station KING in Seattle", "⠅⠊⠝⠛"), ("WIND radio", "⠺⠊⠝⠙"), ("KING-TV", "⠅⠊⠝⠛⠤⠠⠠⠞⠧"),
-    ("PROWAG", "⠏⠗⠕⠺⠁⠛"), ("(OSERS)", "⠕⠎⠑⠗⠎"), ("(CENA),", "⠉⠑⠝⠁")])
+    ("PROWAG", "⠏⠗⠕⠺⠁⠛"), ("(KARN)", "⠅⠁⠗⠝"), ("(KTAR),", "⠅⠞⠁⠗")])
 def test_groups_of_letters_are_spelled_out(text, cells):
     assert "⠠⠠" + cells in braille(text)
 
@@ -131,7 +131,7 @@ def test_a_name_in_capitals_is_not_spelled_out():
 
 
 @pytest.mark.parametrize("name,cells", [("Langham", "⠠⠇⠁⠝⠛⠓⠁⠍"), ("Althaus", "⠠⠁⠇⠞⠓⠁⠥⠎"), ("Althoff", "⠠⠁⠇⠞⠓⠷⠋")])
-def test_groupsigns_do_not_bridge_syllables_in_names(name, cells):
+def test_groupsigns_are_not_used_where_the_h_is_sounded(name, cells):
     assert braille(name) == cells
 
 

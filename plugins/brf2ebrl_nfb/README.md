@@ -35,8 +35,8 @@ Two files in `src/brf2ebrl_nfb/data` decide how some words are translated:
 - `words.txt` is a list of English words of 3 to 6 letters, from SCOWL (see `words-LICENSE.txt`). A word
   in capitals that is not in it, such as KTAR, is spelled out without contractions. Words said as words
   but not in the list, such as QWERTY, are in `_SAID_AS_WORDS` in `html_source.py`.
-- `nfb-names.ctb` holds liblouis rules for names in which a groupsign would bridge two syllables, such as
-  Langham.
+- `nfb-names.ctb` holds liblouis rules for names in which the h of ch, gh, sh, th or wh is sounded, so the
+  groupsign is not used (UEB 10.11.2), such as Langham.
 
 The issue's title and copyright year are read from the print HTML, and the creator is NFB, unless they are
 entered in the Metadata tab. The producer has to be entered there once.
